@@ -1,4 +1,6 @@
 const BRIDGE_AUTH_STORAGE_KEY = 'antigravity_bridge_auth_token';
+const CLI_TRANSCRIPT_STORAGE_KEY = 'antigravity_cli_transcript';
+const MAX_CLI_TRANSCRIPT_ENTRIES = 40;
 const originalFetch = window.fetch.bind(window);
 
 function getBridgeAuthTokenFromUrl() {
@@ -63,6 +65,56 @@ let cliRunning = false;
 let cliAbortController = null;
 let cliAvailable = false;
 let currentWorkspacePath = '';
+let latestSetupStatus = null;
+let deferredInstallPrompt = null;
+let cliTranscriptEntries = loadCliTranscript();
+
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  deferredInstallPrompt = event;
+});
+
+function loadCliTranscript() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CLI_TRANSCRIPT_STORAGE_KEY) || '[]');
+    return Array.isArray(parsed) ? parsed.slice(-MAX_CLI_TRANSCRIPT_ENTRIES) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCliTranscript() {
+  try {
+    localStorage.setItem(CLI_TRANSCRIPT_STORAGE_KEY, JSON.stringify(cliTranscriptEntries.slice(-MAX_CLI_TRANSCRIPT_ENTRIES)));
+  } catch (err) {
+    console.warn('Failed to save CLI transcript:', err);
+  }
+}
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.register('/sw.js').catch(err => {
+    console.warn('Service worker registration failed:', err);
+  });
+}
+
+function updateNetworkToast(message, forceVisible) {
+  const toast = document.getElementById('network-toast');
+  const text = document.getElementById('network-toast-text');
+  if (!toast || !text) return;
+
+  const visible = forceVisible !== undefined ? forceVisible : !navigator.onLine;
+  text.textContent = message || (navigator.onLine ? 'Back online' : 'Offline');
+  toast.classList.toggle('visible', visible);
+}
+
+window.addEventListener('online', () => {
+  updateNetworkToast('Back online', true);
+  setTimeout(() => updateNetworkToast('', false), 1800);
+  checkConnectionStatus();
+  loadCliStatus();
+});
+window.addEventListener('offline', () => updateNetworkToast('Offline', true));
 
 function updateInputStates(steps) {
   if (activeViewMode === 'cli') {
@@ -220,7 +272,7 @@ async function loadModels() {
     }
     updateQuotaDisplay();
   } catch (err) {
-    console.warn("Failed to load models:", err);
+    console.debug('Models unavailable:', err.message);
     selectEl.innerHTML = '<option value="">Error loading models</option>';
   }
 }
@@ -613,7 +665,7 @@ async function loadConversations() {
       }
     }
   } catch (err) {
-    console.warn(err);
+    console.debug('Runs unavailable:', err.message);
     listContainer.innerHTML = '<div style="font-size: 0.8rem; color: var(--color-red); padding: 1rem; text-align: center;">Error loading runs</div>';
   }
 }
@@ -769,6 +821,10 @@ function setViewMode(mode) {
 function renderCliLanding() {
   const chatContainer = document.getElementById('chat-container');
   if (!chatContainer) return;
+  if (cliTranscriptEntries.length > 0) {
+    renderCliTranscript();
+    return;
+  }
   chatContainer.innerHTML = '<div class="chat-placeholder" id="chat-placeholder">' +
     '<span class="material-symbols-outlined chat-placeholder-icon">terminal</span>' +
     '<h3>Antigravity CLI</h3>' +
@@ -802,10 +858,24 @@ async function loadCliStatus() {
   }
 }
 
-function appendCliOutputRow() {
+function renderCliTranscript() {
+  const chatContainer = document.getElementById('chat-container');
+  if (!chatContainer) return;
+  chatContainer.innerHTML = '';
+  const fragment = document.createDocumentFragment();
+  cliTranscriptEntries.forEach(entry => {
+    appendMessageRow(fragment, 'user', 'You', entry.prompt || '');
+    appendCliOutputRow(entry, fragment);
+  });
+  chatContainer.appendChild(fragment);
+  chatContainer.scrollTop = chatContainer.scrollHeight;
+}
+
+function appendCliOutputRow(entry, targetFragment) {
   const chatContainer = document.getElementById('chat-container');
   const row = document.createElement('div');
   row.className = 'message-row agent cli-row';
+  row.dataset.state = entry.state || 'done';
 
   const avatarCol = document.createElement('div');
   avatarCol.className = 'message-avatar-col';
@@ -821,13 +891,33 @@ function appendCliOutputRow() {
   senderName.className = 'message-sender-name';
   senderName.textContent = 'agy';
   contentCol.appendChild(senderName);
+  const toolbar = document.createElement('div');
+  toolbar.className = 'cli-transcript-toolbar';
+  const state = document.createElement('span');
+  state.className = 'cli-state-label';
+  state.textContent = (entry.state || 'done').toUpperCase();
+  const timestamp = document.createElement('span');
+  timestamp.textContent = entry.startedAt ? new Date(entry.startedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  const copyBtn = document.createElement('button');
+  copyBtn.className = 'cli-copy-btn';
+  copyBtn.textContent = 'Copy';
+  copyBtn.onclick = function() { copyCliOutput(entry.id); };
+  toolbar.appendChild(state);
+  toolbar.appendChild(timestamp);
+  toolbar.appendChild(copyBtn);
+  contentCol.appendChild(toolbar);
   const pre = document.createElement('pre');
   pre.className = 'cli-output';
-  pre.textContent = '';
+  pre.textContent = entry.output || '';
+  pre.dataset.entryId = entry.id;
   contentCol.appendChild(pre);
   row.appendChild(contentCol);
-  chatContainer.appendChild(row);
-  chatContainer.scrollTop = chatContainer.scrollHeight;
+  if (targetFragment) {
+    targetFragment.appendChild(row);
+  } else if (chatContainer) {
+    chatContainer.appendChild(row);
+    chatContainer.scrollTop = chatContainer.scrollHeight;
+  }
   return pre;
 }
 
@@ -844,10 +934,21 @@ async function sendCliPrompt() {
   const placeholder = document.getElementById('chat-placeholder');
   if (placeholder) placeholder.remove();
 
+  const entry = {
+    id: String(Date.now()) + '-' + Math.random().toString(16).slice(2),
+    prompt,
+    output: '',
+    state: 'running',
+    startedAt: new Date().toISOString()
+  };
+  cliTranscriptEntries.push(entry);
+  cliTranscriptEntries = cliTranscriptEntries.slice(-MAX_CLI_TRANSCRIPT_ENTRIES);
+  saveCliTranscript();
+
   const userFragment = document.createDocumentFragment();
   appendMessageRow(userFragment, 'user', 'You', prompt);
   chatContainer.appendChild(userFragment);
-  const outputEl = appendCliOutputRow();
+  const outputEl = appendCliOutputRow(entry);
 
   cliAbortController = new AbortController();
 
@@ -874,19 +975,49 @@ async function sendCliPrompt() {
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      outputEl.textContent += decoder.decode(value, { stream: true });
+      const chunk = decoder.decode(value, { stream: true });
+      entry.output += chunk;
+      outputEl.textContent = entry.output;
       chatContainer.scrollTop = chatContainer.scrollHeight;
     }
-    outputEl.textContent += decoder.decode();
+    entry.output += decoder.decode();
+    outputEl.textContent = entry.output;
+    entry.state = 'done';
   } catch (err) {
     if (err.name !== 'AbortError') {
-      outputEl.textContent += '\n[bridge] ' + err.message + '\n';
+      entry.output += '\n[bridge] ' + err.message + '\n';
+      entry.state = 'error';
+      outputEl.textContent = entry.output;
       showErrorInChat('CLI request failed: ' + err.message);
+    } else {
+      entry.output += '\n[bridge] request stopped by user\n';
+      entry.state = 'stopped';
+      outputEl.textContent = entry.output;
     }
   } finally {
+    const row = outputEl.closest('.cli-row');
+    if (row) {
+      row.dataset.state = entry.state;
+      const stateLabel = row.querySelector('.cli-state-label');
+      if (stateLabel) stateLabel.textContent = entry.state.toUpperCase();
+    }
+    saveCliTranscript();
     cliRunning = false;
     cliAbortController = null;
     updateInputStates([]);
+  }
+}
+
+async function copyCliOutput(entryId) {
+  const entry = cliTranscriptEntries.find(item => item.id === entryId);
+  if (!entry) return;
+  const text = entry.output || '';
+  try {
+    await navigator.clipboard.writeText(text);
+    updateNetworkToast('CLI output copied', true);
+    setTimeout(() => updateNetworkToast('', false), 1500);
+  } catch {
+    window.prompt('Copy CLI output', text);
   }
 }
 
@@ -896,8 +1027,99 @@ function stopCliPrompt() {
   }
 }
 
+function setupStatusItem(label, value, className) {
+  return '<div class="setup-status-item">' +
+    '<div class="setup-status-label">' + escapeHtml(label) + '</div>' +
+    '<div class="setup-status-value ' + (className || '') + '">' + escapeHtml(value || 'Unknown') + '</div>' +
+  '</div>';
+}
+
+async function openSetupPanel() {
+  const modal = document.getElementById('setup-modal');
+  const content = document.getElementById('setup-content');
+  if (!modal || !content) return;
+  modal.classList.add('visible');
+  content.innerHTML = '<div class="spinner"></div>';
+
+  try {
+    const response = await fetch('/api/setup/status', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Setup status failed (' + response.status + ')');
+    latestSetupStatus = await response.json();
+    renderSetupPanel(latestSetupStatus);
+  } catch (err) {
+    content.innerHTML = '<div class="chat-placeholder" style="padding: 1rem;">' +
+      '<span class="material-symbols-outlined chat-placeholder-icon" style="color: var(--color-red);">error</span>' +
+      '<h3>Setup unavailable</h3>' +
+      '<p>' + escapeHtml(err.message) + '</p>' +
+      '</div>';
+  }
+}
+
+function closeSetupPanel() {
+  const modal = document.getElementById('setup-modal');
+  if (modal) modal.classList.remove('visible');
+}
+
+function renderSetupPanel(status) {
+  const content = document.getElementById('setup-content');
+  if (!content) return;
+
+  const bridge = status.bridge || {};
+  const cli = status.cli || {};
+  const antigravity = status.antigravity || {};
+  const launchAgent = status.launchAgent || {};
+  const installText = window.matchMedia('(display-mode: standalone)').matches
+    ? 'Installed'
+    : (deferredInstallPrompt ? 'Install available' : 'Use browser install menu');
+
+  content.innerHTML =
+    '<div class="setup-hero">' +
+      '<div class="setup-qr"><img src="/api/setup/qr.svg?ts=' + Date.now() + '" alt="Bridge login QR code"></div>' +
+      '<div>' +
+        '<div class="modal-section-label">Phone Login</div>' +
+        '<div style="color:#e2e8f0; font-weight:700; font-size:1rem;">Scan from a Tailscale-connected device</div>' +
+        '<div class="setup-url" id="setup-login-url">' + escapeHtml(bridge.loginUrl || bridge.publicUrl || '') + '</div>' +
+        '<button class="modal-btn modal-btn-secondary" style="margin-top:0.65rem;" onclick="installPwaIfAvailable()">Install App</button>' +
+      '</div>' +
+    '</div>' +
+    '<div class="setup-grid">' +
+      setupStatusItem('Tailscale', bridge.tailscaleIp || 'Offline', bridge.tailscaleIp ? 'ok' : 'bad') +
+      setupStatusItem('Auth', bridge.authRequired ? 'Token required' : 'Tailnet only', bridge.authRequired ? 'ok' : 'warn') +
+      setupStatusItem('CLI', cli.available ? ('Ready: ' + (cli.version || 'agy')) : 'Missing', cli.available ? 'ok' : 'bad') +
+      setupStatusItem('Desktop', antigravity.running ? 'Connected' : 'Offline', antigravity.running ? 'ok' : 'warn') +
+      setupStatusItem('LaunchAgent', launchAgent.loaded ? 'Loaded' : (launchAgent.exists ? 'Installed, not loaded' : 'Not installed'), launchAgent.loaded ? 'ok' : 'warn') +
+      setupStatusItem('PWA', installText, window.matchMedia('(display-mode: standalone)').matches ? 'ok' : 'warn') +
+    '</div>';
+}
+
+async function copySetupLoginUrl() {
+  const url = latestSetupStatus?.bridge?.loginUrl || document.getElementById('setup-login-url')?.textContent || '';
+  if (!url) return;
+  try {
+    await navigator.clipboard.writeText(url);
+    updateNetworkToast('Bridge URL copied', true);
+    setTimeout(() => updateNetworkToast('', false), 1600);
+  } catch {
+    window.prompt('Copy bridge URL', url);
+  }
+}
+
+async function installPwaIfAvailable() {
+  if (!deferredInstallPrompt) {
+    updateNetworkToast('Use your browser menu to install', true);
+    setTimeout(() => updateNetworkToast('', false), 2200);
+    return;
+  }
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice.catch(() => null);
+  deferredInstallPrompt = null;
+  if (latestSetupStatus) renderSetupPanel(latestSetupStatus);
+}
+
 // Load trajectories once ready
 window.addEventListener('DOMContentLoaded', async () => {
+  registerServiceWorker();
+  updateNetworkToast('', !navigator.onLine);
   lastConnectionCheckTime = Date.now();
   lastModelLoadTime = Date.now();
   await checkConnectionStatus();

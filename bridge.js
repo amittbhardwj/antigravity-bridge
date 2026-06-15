@@ -5,6 +5,7 @@ import path from 'path';
 import os from 'os';
 import { Readable } from 'stream';
 import { pathToFileURL } from 'url';
+import QRCode from 'qrcode';
 
 // Core initialization
 const app = express();
@@ -212,7 +213,13 @@ function getCookie(cookieHeader, name) {
 }
 
 function requireBridgeAuth(req, res, next) {
-  if (req.path === '/app.js') {
+  const publicAssetPaths = new Set([
+    '/app.js',
+    '/sw.js',
+    '/manifest.webmanifest',
+    '/assets/icon.svg'
+  ]);
+  if (publicAssetPaths.has(req.path)) {
     return next();
   }
   if (AUTH_TOKEN && (req.query?.token === AUTH_TOKEN || req.query?.bridgeToken === AUTH_TOKEN)) {
@@ -279,6 +286,43 @@ function getCliStatus() {
   };
 }
 
+function getLaunchAgentStatus() {
+  const label = `com.${os.userInfo().username}.antigravity-bridge`;
+  const plistPath = path.join(os.homedir(), 'Library', 'LaunchAgents', `${label}.plist`);
+  const exists = fs.existsSync(plistPath);
+  let loaded = false;
+  let pid = null;
+
+  try {
+    const output = execSync(`/bin/launchctl print gui/${process.getuid()}/${label}`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    loaded = true;
+    const pidMatch = output.match(/\bpid = (\d+)/);
+    if (pidMatch) {
+      pid = Number(pidMatch[1]);
+    }
+  } catch {
+    loaded = false;
+  }
+
+  return { label, plistPath, exists, loaded, pid };
+}
+
+function getBridgeUrls() {
+  const tailscaleIp = getTailscaleIp();
+  const bindHost = resolveBindHost(tailscaleIp);
+  const publicUrl = `http://${getPublicHost(bindHost, tailscaleIp)}:${DEFAULT_PORT}`;
+  const loginUrl = AUTH_TOKEN ? `${publicUrl}?token=${encodeURIComponent(AUTH_TOKEN)}` : publicUrl;
+
+  return {
+    tailscaleIp,
+    bindHost,
+    port: DEFAULT_PORT,
+    publicUrl,
+    loginUrl,
+    authRequired: !!AUTH_TOKEN
+  };
+}
+
 function normalizeCliWorkingDirectory(input) {
   const fallback = process.env.AG_BRIDGE_CLI_CWD || process.cwd();
   if (!input || typeof input !== 'string') {
@@ -335,20 +379,55 @@ function limitTrajectoryStepsForClient(parsed, limit = TRAJECTORY_STEP_LIMIT) {
 // Status API
 app.get('/status', (req, res) => {
   const creds = getAntigravityCredentials();
-  const tailscaleIp = getTailscaleIp();
-  const bindHost = resolveBindHost(tailscaleIp);
+  const urls = getBridgeUrls();
   res.json({
     bridge: {
       status: 'online',
-      tailscaleIp: tailscaleIp || null,
-      bindHost,
-      publicUrl: `http://${getPublicHost(bindHost, tailscaleIp)}:${DEFAULT_PORT}`,
-      port: DEFAULT_PORT,
-      authRequired: !!AUTH_TOKEN
+      ...urls
     },
     antigravity: creds,
     cli: getCliStatus()
   });
+});
+
+app.get('/api/setup/status', (req, res) => {
+  const urls = getBridgeUrls();
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    bridge: {
+      status: 'online',
+      ...urls
+    },
+    antigravity: getAntigravityCredentials(),
+    cli: getCliStatus(),
+    launchAgent: getLaunchAgentStatus(),
+    pwa: {
+      manifest: '/manifest.webmanifest',
+      serviceWorker: '/sw.js',
+      icon: '/assets/icon.svg'
+    }
+  });
+});
+
+app.get('/api/setup/qr.svg', async (req, res) => {
+  try {
+    const { loginUrl } = getBridgeUrls();
+    const svg = await QRCode.toString(loginUrl, {
+      type: 'svg',
+      errorCorrectionLevel: 'M',
+      margin: 2,
+      width: 240,
+      color: {
+        dark: '#0f172a',
+        light: '#ffffff'
+      }
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.send(svg);
+  } catch (err) {
+    res.status(500).json({ error: 'qr_failed', message: err.message });
+  }
 });
 
 // Projects API — serves the user's registered projects
@@ -710,6 +789,24 @@ app.get('/app.js', (req, res) => {
   res.sendFile(path.join(process.cwd(), 'app.js'));
 });
 
+app.get('/sw.js', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.type('application/javascript');
+  res.sendFile(path.join(process.cwd(), 'sw.js'));
+});
+
+app.get('/manifest.webmanifest', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.type('application/manifest+json');
+  res.sendFile(path.join(process.cwd(), 'manifest.webmanifest'));
+});
+
+app.get('/assets/icon.svg', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.type('image/svg+xml');
+  res.sendFile(path.join(process.cwd(), 'assets/icon.svg'));
+});
+
 // Interactive Dashboard UI (Pixel-Perfect Antigravity App Replica)
 app.get('/', (req, res) => {
   const creds = getAntigravityCredentials();
@@ -722,6 +819,13 @@ app.get('/', (req, res) => {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Antigravity</title>
+  <meta name="theme-color" content="#0b0d10">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Antigravity">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/assets/icon.svg">
   
   <!-- Premium Fonts and Icons -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -769,6 +873,10 @@ app.get('/', (req, res) => {
       max-width: 100vw;
       display: flex;
       overflow: hidden;
+    }
+
+    button, input, select {
+      font: inherit;
     }
 
     /* Scrollbars custom styling */
@@ -1356,6 +1464,29 @@ app.get('/', (req, res) => {
       background: rgba(16, 185, 129, 0.07);
     }
 
+    .setup-btn {
+      border: 1px solid var(--border-color);
+      background: rgba(255, 255, 255, 0.025);
+      color: #cbd5e1;
+      min-height: 32px;
+      padding: 0.35rem 0.65rem;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-family: var(--font-ui);
+      font-size: 0.76rem;
+      font-weight: 650;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+    }
+
+    .setup-btn:hover {
+      background: rgba(255, 255, 255, 0.055);
+      border-color: rgba(99, 102, 241, 0.38);
+      color: #fff;
+    }
+
     .mac-badge {
       font-family: var(--font-mono);
       font-size: 0.7rem;
@@ -1817,6 +1948,38 @@ app.get('/', (req, res) => {
       line-height: 1.55;
     }
 
+    .cli-transcript-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.45rem;
+      color: var(--text-muted);
+      font-size: 0.72rem;
+      font-family: var(--font-mono);
+    }
+
+    .cli-copy-btn {
+      margin-left: auto;
+      border: 1px solid var(--border-color);
+      background: rgba(255, 255, 255, 0.03);
+      color: #cbd5e1;
+      border-radius: 7px;
+      padding: 0.3rem 0.55rem;
+      font-family: var(--font-ui);
+      font-size: 0.72rem;
+      font-weight: 650;
+      cursor: pointer;
+    }
+
+    .cli-row[data-state="running"] .cli-output {
+      border-color: rgba(245, 158, 11, 0.25);
+    }
+
+    .cli-row[data-state="error"] .cli-output {
+      border-color: rgba(239, 68, 68, 0.35);
+      color: #fecaca;
+    }
+
     /* System Message rows style */
     .message-row.system {
       background: transparent;
@@ -1834,6 +1997,7 @@ app.get('/', (req, res) => {
     /* Input Footer */
     .footer {
       padding: 1rem 1.5rem;
+      padding-bottom: max(1rem, env(safe-area-inset-bottom));
       background: var(--bg-primary);
       border-top: 1px solid var(--border-color);
     }
@@ -1892,8 +2056,120 @@ app.get('/', (req, res) => {
       cursor: pointer;
     }
 
+    .setup-card {
+      max-width: 560px;
+    }
+
+    .setup-content {
+      display: grid;
+      gap: 0.9rem;
+    }
+
+    .setup-hero {
+      display: grid;
+      grid-template-columns: 180px 1fr;
+      gap: 1rem;
+      align-items: center;
+    }
+
+    .setup-qr {
+      width: 180px;
+      aspect-ratio: 1;
+      border-radius: 10px;
+      background: #fff;
+      padding: 0.55rem;
+      border: 1px solid var(--border-color);
+    }
+
+    .setup-qr img {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .setup-url {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      line-height: 1.5;
+      color: #cbd5e1;
+      word-break: break-all;
+      background: rgba(0, 0, 0, 0.22);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      padding: 0.65rem;
+      margin-top: 0.55rem;
+    }
+
+    .setup-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.6rem;
+    }
+
+    .setup-status-item {
+      border: 1px solid var(--border-color);
+      background: rgba(255, 255, 255, 0.025);
+      border-radius: 8px;
+      padding: 0.7rem;
+      min-width: 0;
+    }
+
+    .setup-status-label {
+      color: var(--text-muted);
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      font-weight: 750;
+      letter-spacing: 0.8px;
+      margin-bottom: 0.35rem;
+    }
+
+    .setup-status-value {
+      color: #e2e8f0;
+      font-size: 0.82rem;
+      font-weight: 650;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .setup-status-value.ok {
+      color: var(--color-green);
+    }
+
+    .setup-status-value.warn {
+      color: var(--color-amber);
+    }
+
+    .setup-status-value.bad {
+      color: var(--color-red);
+    }
+
+    .network-toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(88px + env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      background: #111827;
+      border: 1px solid var(--border-color);
+      color: #e2e8f0;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.32);
+      border-radius: 999px;
+      padding: 0.55rem 0.85rem;
+      z-index: 1200;
+      display: none;
+      align-items: center;
+      gap: 0.45rem;
+      font-size: 0.8rem;
+      font-weight: 650;
+    }
+
+    .network-toast.visible {
+      display: inline-flex;
+    }
+
     .chat-input {
       flex: 1;
+      min-width: 0;
       background: transparent;
       border: none;
       outline: none;
@@ -1901,6 +2177,7 @@ app.get('/', (req, res) => {
       font-family: var(--font-ui);
       font-size: 0.95rem;
       padding: 0.4rem 0.85rem;
+      text-overflow: ellipsis;
     }
 
     .chat-input::placeholder {
@@ -2038,6 +2315,14 @@ app.get('/', (req, res) => {
 
     /* Mobile Adaptations */
     @media (max-width: 768px) {
+      body {
+        padding-top: env(safe-area-inset-top);
+        overflow: hidden;
+      }
+      .main-container {
+        min-width: 0;
+        overflow: hidden;
+      }
       .sidebar {
         position: fixed;
         left: 0;
@@ -2053,6 +2338,12 @@ app.get('/', (req, res) => {
       }
       .menu-btn {
         display: flex;
+        width: 36px;
+        height: 36px;
+        flex-shrink: 0;
+        align-items: center;
+        justify-content: center;
+        border-radius: 8px;
       }
       .topbar-new-chat {
         display: flex !important;
@@ -2061,30 +2352,51 @@ app.get('/', (req, res) => {
         padding: 1rem 1.25rem;
       }
       .footer {
-        padding: 0.75rem 1rem;
+        padding: 0.75rem 1rem max(0.75rem, env(safe-area-inset-bottom));
       }
       .mac-badge {
         display: none;
       }
+      .quota-badge {
+        display: none !important;
+      }
       .model-select {
-        max-width: 140px;
-        font-size: 0.75rem;
-        padding: 0.35rem 1.4rem 0.35rem 0.5rem;
-        background-position: right 0.35rem center;
-        background-size: 1rem;
+        display: none !important;
       }
       .topbar {
-        padding: 0 1rem;
-        gap: 0.5rem;
+        height: 56px;
+        padding: 0 0.65rem;
+        gap: 0.4rem;
+        overflow: hidden;
+      }
+      .topbar-left {
+        flex: 1 1 0;
+        min-width: 0;
+        gap: 0.45rem;
+      }
+      .topbar-title {
+        max-width: 100%;
+        font-size: 0.9rem;
+      }
+      .topbar-title .material-symbols-outlined {
+        font-size: 1rem;
       }
       .topbar-right {
-        gap: 0.5rem;
+        flex: 0 0 auto;
+        gap: 0.35rem;
+        min-width: 0;
       }
       .mode-switch {
-        order: -1;
+        flex-shrink: 0;
       }
       .mode-btn span:last-child {
         display: none;
+      }
+      .mode-btn {
+        width: 36px;
+        height: 32px;
+        justify-content: center;
+        padding: 0;
       }
       .cli-status-badge {
         display: none;
@@ -2096,6 +2408,60 @@ app.get('/', (req, res) => {
       .cli-model-input {
         flex: 1;
         min-width: 130px;
+      }
+      .setup-btn span:last-child {
+        display: none;
+      }
+      .setup-btn {
+        width: 36px;
+        height: 36px;
+        min-width: 36px;
+        flex-shrink: 0;
+        justify-content: center;
+        padding: 0;
+      }
+      .topbar-new-chat {
+        width: 36px;
+        height: 36px;
+        min-width: 36px;
+        flex-shrink: 0;
+        padding: 0;
+      }
+      .chat-placeholder {
+        max-width: min(340px, calc(100vw - 2rem));
+        padding: 1.25rem;
+      }
+      .chat-placeholder-icon {
+        font-size: 2.2rem !important;
+        padding: 0.8rem;
+      }
+      .chat-placeholder h3 {
+        font-size: 1.05rem;
+      }
+      .setup-hero {
+        grid-template-columns: 1fr;
+        justify-items: center;
+        text-align: center;
+      }
+      .setup-grid {
+        grid-template-columns: 1fr;
+      }
+      .input-wrapper {
+        min-height: 48px;
+        border-radius: 24px;
+      }
+      .send-btn {
+        width: 40px;
+        height: 40px;
+      }
+      .attach-btn {
+        min-width: 40px;
+        min-height: 40px;
+      }
+      .cli-stop-btn,
+      .cli-toggle,
+      .cli-model-input {
+        min-height: 40px;
       }
     }
 
@@ -2449,6 +2815,10 @@ app.get('/', (req, res) => {
         <button class="topbar-new-chat" onclick="openProjectPicker()" title="New Chat">
           <span class="material-symbols-outlined" style="font-size: 1.2rem;">add</span>
         </button>
+        <button class="setup-btn" onclick="openSetupPanel()" title="Bridge setup">
+          <span class="material-symbols-outlined" style="font-size: 1.05rem;">qr_code_2</span>
+          <span>Setup</span>
+        </button>
         <div class="mac-badge">Mac: ${tailscaleIp}</div>
       </div>
     </div>
@@ -2531,6 +2901,34 @@ app.get('/', (req, res) => {
         <button class="modal-btn modal-btn-secondary" onclick="closeProjectPicker()">Cancel</button>
       </div>
     </div>
+  </div>
+
+  <div class="modal-overlay" id="setup-modal" onclick="if(event.target===this)closeSetupPanel()">
+    <div class="modal-card setup-card">
+      <div class="modal-header">
+        <h2>
+          <span class="material-symbols-outlined">qr_code_2</span>
+          <span>Bridge Setup</span>
+        </h2>
+        <button class="modal-close" onclick="closeSetupPanel()">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div id="setup-content" class="setup-content">
+          <div class="spinner"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="modal-btn modal-btn-secondary" onclick="copySetupLoginUrl()">Copy URL</button>
+        <button class="modal-btn modal-btn-secondary" onclick="closeSetupPanel()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="network-toast" id="network-toast">
+    <span class="material-symbols-outlined" style="font-size: 1rem;">wifi_off</span>
+    <span id="network-toast-text">Offline</span>
   </div>
 
   <script src="/app.js"></script>
