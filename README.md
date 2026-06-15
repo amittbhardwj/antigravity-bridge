@@ -1,125 +1,135 @@
 # Antigravity Tailscale Bridge
 
-A lightweight, zero-configuration Node.js bridge server that securely exposes the local Antigravity desktop app's Go language server Connect RPC endpoints to your private Tailscale network.
+A lightweight mobile web bridge for controlling Antigravity from another device on your private Tailscale network.
+
+It supports two control paths:
+
+- **Desktop mode:** proxies the local Antigravity desktop language server so you can continue chats, approve actions, send images, and inspect tool output from a phone.
+- **CLI mode:** runs the local `agy` CLI in headless print mode and streams output back to the browser.
 
 ---
 
-## 🚀 How to Run the Bridge
+## How to Run
 
 1. Ensure **Tailscale** is active and connected on your Mac.
-2. Open a terminal and navigate to your project directory:
+2. Install dependencies:
    ```bash
-   cd path/to/antigravity-bridge
+   npm install
    ```
-3. Start the bridge:
+3. Optional but recommended: set a bridge token for mobile access:
+   ```bash
+   export AG_BRIDGE_AUTH_TOKEN="$(openssl rand -hex 24)"
+   ```
+   If no token is configured, the bridge relies on Tailnet access only.
+4. Start the bridge:
    ```bash
    npm start
    ```
-4. Verify the startup logs:
-   - It will output your private Tailscale IP (e.g. `http://100.X.Y.Z:8080`).
-   - If Tailscale is offline or not installed, it falls back to `127.0.0.1:8080`.
-5. Open the URL in your web browser (on your Mac or on your Android device connected to Tailscale) to access the **Interactive Dashboard & Live API Console**.
+5. Open the printed phone URL on your mobile device:
+   ```text
+   http://100.X.Y.Z:8080/?token=YOUR_TOKEN
+   ```
+
+## Configuration
+
+- `AG_BRIDGE_AUTH_TOKEN` - optional bearer token accepted through `?token=...`, `Authorization: Bearer ...`, or `X-Bridge-Token`.
+- `AG_BRIDGE_PORT` - defaults to `8080`.
+- `AG_BRIDGE_HOST` - overrides the bind host. By default the bridge binds to your Tailscale IPv4 address, or `127.0.0.1` if Tailscale is offline.
+- `AG_BRIDGE_AGY_PATH` - path to the `agy` CLI if it is not in `~/.local/bin/agy` or `PATH`.
+- `AG_BRIDGE_CLI_CWD` - default working directory for CLI prompts.
+- `AG_BRIDGE_CLI_TIMEOUT_MS` - CLI prompt timeout, default 5 minutes.
 
 ---
 
-## 🛡️ Security Model
+## Security Model
 
-- **Binds to Tailscale:** The bridge binds strictly to your Mac's Tailscale IPv4 address (`100.X.Y.Z`). Only devices authorized on your Tailnet can see or hit the bridge. It is completely isolated from local physical Wi-Fi and public internet interfaces.
-- **Dynamic Credential Scraper:** The bridge dynamically locates the active Antigravity process and parses its dynamic CSRF token and port on launch and request execution. No hardcoded credentials or manual copy-pasting is ever required.
-- **Transparent Credentials Injection:** The bridge automatically injects the required `X-Codeium-Csrf-Token` and routes requests to the correct dynamic port on `localhost`.
+- **Tailscale-first bind:** By default the server binds to your Mac's Tailscale IPv4 address (`100.X.Y.Z`). If Tailscale is unavailable, it binds to `127.0.0.1`.
+- **Optional bridge token:** Set `AG_BRIDGE_AUTH_TOKEN` to require a mobile token in addition to Tailnet access.
+- **Dynamic credential scraper:** Desktop mode dynamically locates the active Antigravity language server process and CSRF token. Stale log ports are ignored unless the live process is present.
+- **Controlled CLI execution:** CLI mode runs `agy` directly with argument arrays. It does not expose an arbitrary shell endpoint.
 
 ---
 
-## 📱 Android Client Integration
+## Mobile Web App
 
-Because the bridge acts as a **transparent reverse proxy**, it preserves all standard Connect RPC headers, byte-stream frames, and JSON payloads. 
+The built-in web app is the primary mobile client. It has a top-bar mode switch:
 
-### Base URL
-Configure your Android client to use your Mac's Tailscale address:
-```
-http://<YOUR_MAC_TAILSCALE_IP>:8080/
-```
+- **Desktop:** chat against active Antigravity desktop cascades.
+- **CLI:** send prompts to `agy -p`, optionally with a model and `--continue`.
 
-### Supported API Endpoints
-You can invoke *any* method on the `LanguageServerService` using standard Connect RPC JSON payloads over HTTP POST.
+CLI output streams into the page as plain terminal text. If the phone disconnects or the request times out, the bridge terminates the child process.
 
-#### 1. Send User Prompt (`SendUserCascadeMessage`)
+---
+
+## API Notes
+
+The bridge preserves the Connect RPC shape for custom clients.
+
+### Send User Prompt
+
 - **Route:** `POST /exa.language_server_pb.LanguageServerService/SendUserCascadeMessage`
-- **Request Body (JSON):**
+- **Request Body:**
   ```json
   {
-    "message": {
-      "text": "Hello, Antigravity!",
-      "role": "user"
-    },
-    "cascadeId": "session-unique-uuid-or-id"
+    "cascadeId": "session-unique-uuid-or-id",
+    "items": [{ "text": "Hello, Antigravity!" }]
   }
   ```
-- **Response Format:** A stream of Connect RPC enveloped chunks. Each chunk begins with a 5-byte header:
-  - `byte[0]`: Flags (0 = data, 2 = end/trailer)
-  - `byte[1..4]`: 32-bit big-endian integer specifying the length of the JSON payload that immediately follows.
-  - `byte[5..5+length]`: The UTF-8 JSON payload representing the message token chunk.
 
-#### 2. Get Conversation Trajectory (`GetCascadeTrajectory`)
+### Get Conversation Trajectory
+
 - **Route:** `POST /exa.language_server_pb.LanguageServerService/GetCascadeTrajectory`
-- **Request Body (JSON):**
+- **Request Body:**
   ```json
   {
     "cascadeId": "session-unique-uuid-or-id",
     "trajectoryVerbosity": 2
   }
   ```
-- **Response:** Returns the full conversation state, including all steps executed, file modifications, code output, and token cost summaries.
+
+For mobile performance, long trajectories are truncated to the latest steps. Each truncated step includes `bridgeOriginalStepIndex` so approvals still target the correct backend step.
+
+### Run CLI Prompt
+
+- **Route:** `POST /api/cli/prompt`
+- **Request Body:**
+  ```json
+  {
+    "prompt": "Explain this repository",
+    "cwd": "/Users/amitt/project",
+    "model": "gemini-3.5-flash",
+    "continueSession": false
+  }
+  ```
+- **Response:** streamed `text/plain` output from `agy`.
 
 ---
 
-## 🛠️ Launching as a macOS LaunchAgent (Running in Background)
+## LaunchAgent
 
-To make the bridge run automatically in the background on startup without having to open a terminal:
+Generate and manage the macOS LaunchAgent with npm scripts:
 
-1. Create a file named `com.username.antigravity-bridge.plist` in `~/Library/LaunchAgents/` (replacing `username` with your macOS username):
-   ```xml
-   <?xml version="1.0" encoding="UTF-8"?>
-   <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-   <plist version="1.0">
-   <dict>
-       <key>Label</key>
-       <string>com.username.antigravity-bridge</string>
-       <key>ProgramArguments</key>
-       <array>
-           <string>/usr/local/bin/node</string>
-           <string>/Users/YOUR_USERNAME/.gemini/antigravity/scratch/antigravity-bridge/bridge.js</string>
-       </array>
-       <key>RunAtLoad</key>
-       <true/>
-       <key>KeepAlive</key>
-       <true/>
-       <key>WorkingDirectory</key>
-       <string>/Users/YOUR_USERNAME/.gemini/antigravity/scratch/antigravity-bridge</string>
-       <key>StandardOutPath</key>
-       <string>/Users/YOUR_USERNAME/.gemini/antigravity/scratch/antigravity-bridge/bridge.log</string>
-       <key>StandardErrorPath</key>
-       <string>/Users/YOUR_USERNAME/.gemini/antigravity/scratch/antigravity-bridge/bridge.err.log</string>
-   </dict>
-   </plist>
-   ```
-2. Load the daemon:
-   ```bash
-   launchctl load ~/Library/LaunchAgents/com.username.antigravity-bridge.plist
-   ```
+```bash
+npm run agent:plist      # preview the plist
+npm run agent:install    # install and load it
+npm run agent:status     # inspect launchctl state
+npm run agent:uninstall  # unload and remove it
+```
+
+If you want token auth under LaunchAgent, run `npm run agent:install` with `AG_BRIDGE_AUTH_TOKEN` set in that shell.
 
 ---
 
-## 📄 License
+## Validation
 
-This project is open-source and available under the [MIT License](LICENSE). It is completely free to use, modify, distribute, and integrate for private or commercial purposes.
+```bash
+npm test
+node --check bridge.js
+node --check app.js
+```
 
-## 🤝 Contributing
+---
 
-Contributions, bug reports, and suggestions are welcome!
-1. Fork the repository.
-2. Create a feature branch: `git checkout -b feature/cool-new-thing`.
-3. Commit your changes: `git commit -m "Add some cool new thing"`.
-4. Push to the branch: `git push origin feature/cool-new-thing`.
-5. Submit a Pull Request.
+## License
 
+This project is open-source and available under the [MIT License](LICENSE).

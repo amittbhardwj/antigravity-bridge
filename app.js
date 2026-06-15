@@ -1,3 +1,32 @@
+const BRIDGE_AUTH_STORAGE_KEY = 'antigravity_bridge_auth_token';
+const originalFetch = window.fetch.bind(window);
+
+function getBridgeAuthTokenFromUrl() {
+  const url = new URL(window.location.href);
+  const token = url.searchParams.get('token') || url.searchParams.get('bridgeToken');
+  if (!token) return '';
+
+  sessionStorage.setItem(BRIDGE_AUTH_STORAGE_KEY, token);
+  url.searchParams.delete('token');
+  url.searchParams.delete('bridgeToken');
+  window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
+  return token;
+}
+
+let bridgeAuthToken = getBridgeAuthTokenFromUrl() || sessionStorage.getItem(BRIDGE_AUTH_STORAGE_KEY) || '';
+
+window.fetch = function(input, init) {
+  const requestUrl = typeof input === 'string' ? input : input.url;
+  const isSameOrigin = !/^https?:\/\//i.test(requestUrl) || requestUrl.startsWith(window.location.origin);
+  const nextInit = init ? { ...init } : {};
+  if (bridgeAuthToken && isSameOrigin) {
+    const headers = new Headers(nextInit.headers || (typeof input !== 'string' ? input.headers : undefined));
+    headers.set('Authorization', 'Bearer ' + bridgeAuthToken);
+    nextInit.headers = headers;
+  }
+  return originalFetch(input, nextInit);
+};
+
 // Fallbacks if CDN scripts haven't loaded yet
 function safeParseMd(text) {
   if (typeof marked !== 'undefined' && marked.parse) return marked.parse(text);
@@ -29,8 +58,26 @@ let lastConnectionCheckTime = 0;
 let lastModelLoadTime = 0;
 let attachedImage = null;
 let optimisticImageAttachment = null;
+let activeViewMode = 'desktop';
+let cliRunning = false;
+let cliAbortController = null;
+let cliAvailable = false;
+let currentWorkspacePath = '';
 
 function updateInputStates(steps) {
+  if (activeViewMode === 'cli') {
+    const inputEl = document.getElementById('prompt-input');
+    const btnEl = document.getElementById('send-btn');
+    const attachBtn = document.getElementById('attach-btn');
+    if (inputEl) {
+      inputEl.disabled = cliRunning || !cliAvailable;
+      inputEl.placeholder = cliAvailable ? (cliRunning ? "Antigravity CLI is running..." : "Send prompt to agy CLI...") : "agy CLI unavailable on the Mac";
+    }
+    if (btnEl) btnEl.disabled = cliRunning || !cliAvailable;
+    if (attachBtn) attachBtn.disabled = true;
+    return;
+  }
+
   let isAgentRunning = false;
   if (steps.length > 0) {
     const lastStep = steps[steps.length - 1];
@@ -120,6 +167,13 @@ async function loadModels() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({})
     });
+    if (response.status === 503) {
+      availableModels = {};
+      defaultModelId = '';
+      selectEl.innerHTML = '<option value="">Desktop offline</option>';
+      updateQuotaDisplay();
+      return;
+    }
     if (!response.ok) throw new Error('Failed to fetch available models');
     const data = await response.json();
     const models = data?.response?.models || {};
@@ -166,7 +220,7 @@ async function loadModels() {
     }
     updateQuotaDisplay();
   } catch (err) {
-    console.error("Failed to load models:", err);
+    console.warn("Failed to load models:", err);
     selectEl.innerHTML = '<option value="">Error loading models</option>';
   }
 }
@@ -178,6 +232,10 @@ function updateQuotaDisplay() {
   const textEl = document.getElementById('quota-text');
   
   if (!selectEl || !badgeEl || !dotEl || !textEl) return;
+  if (activeViewMode === 'cli') {
+    badgeEl.style.display = 'none';
+    return;
+  }
   
   const selectedModelId = selectEl.value;
   const modelInfo = availableModels[selectedModelId];
@@ -442,6 +500,7 @@ function escapeHtml(text) {
 
 async function startNewChat(workspacePath) {
   closeProjectPicker();
+  currentWorkspacePath = workspacePath || '';
   
   const chatContainer = document.getElementById('chat-container');
   chatContainer.innerHTML = '<div class="chat-placeholder"><div class="spinner"></div><p style="margin-top: 0.5rem;">Creating new conversation...</p></div>';
@@ -496,6 +555,10 @@ async function loadConversations() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({})
     });
+    if (response.status === 503) {
+      listContainer.innerHTML = '<div style="font-size: 0.8rem; color: var(--text-muted); padding: 1rem; text-align: center;">Desktop offline</div>';
+      return;
+    }
     if (!response.ok) throw new Error('Failed to load trajectories');
     const data = await response.json();
     
@@ -514,16 +577,29 @@ async function loadConversations() {
       
       const convoDiv = document.createElement('div');
       convoDiv.className = 'convo-item' + (id === activeCascadeId ? ' selected' : '');
+      convoDiv.dataset.cascadeId = id;
       convoDiv.onclick = function() { selectConversation(id, s.summary || 'Untitled'); };
-      
-      convoDiv.innerHTML = '<span class="material-symbols-outlined convo-icon">chat</span>' +
-        '<div class="convo-details">' +
-          '<div class="convo-name">' + (s.summary || 'Untitled') + '</div>' +
-          '<div class="convo-meta">' +
-            '<span>' + (s.stepCount || 0) + ' steps</span>' +
-            '<span>[' + id.substring(0, 8) + ']</span>' +
-          '</div>' +
-        '</div>';
+
+      const icon = document.createElement('span');
+      icon.className = 'material-symbols-outlined convo-icon';
+      icon.textContent = 'chat';
+      const details = document.createElement('div');
+      details.className = 'convo-details';
+      const name = document.createElement('div');
+      name.className = 'convo-name';
+      name.textContent = s.summary || 'Untitled';
+      const meta = document.createElement('div');
+      meta.className = 'convo-meta';
+      const steps = document.createElement('span');
+      steps.textContent = (s.stepCount || 0) + ' steps';
+      const shortId = document.createElement('span');
+      shortId.textContent = '[' + id.substring(0, 8) + ']';
+      meta.appendChild(steps);
+      meta.appendChild(shortId);
+      details.appendChild(name);
+      details.appendChild(meta);
+      convoDiv.appendChild(icon);
+      convoDiv.appendChild(details);
       listContainer.appendChild(convoDiv);
     });
 
@@ -537,7 +613,7 @@ async function loadConversations() {
       }
     }
   } catch (err) {
-    console.error(err);
+    console.warn(err);
     listContainer.innerHTML = '<div style="font-size: 0.8rem; color: var(--color-red); padding: 1rem; text-align: center;">Error loading runs</div>';
   }
 }
@@ -640,11 +716,192 @@ async function wakeAntigravity() {
   }
 }
 
+function setViewMode(mode) {
+  activeViewMode = mode;
+  document.querySelectorAll('.mode-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.mode === mode);
+  });
+
+  const modelSelect = document.getElementById('model-select');
+  const quotaBadge = document.getElementById('quota-badge');
+  const cliOptions = document.getElementById('cli-options');
+  if (modelSelect) modelSelect.style.display = mode === 'desktop' ? '' : 'none';
+  if (quotaBadge) quotaBadge.style.display = mode === 'desktop' && quotaBadge.textContent ? 'inline-flex' : 'none';
+  if (cliOptions) cliOptions.style.display = mode === 'cli' ? 'flex' : 'none';
+
+  if (mode === 'cli') {
+    if (pollInterval) {
+      clearInterval(pollInterval);
+      pollInterval = null;
+    }
+    const activeTitle = document.getElementById('active-title');
+    activeTitle.innerHTML = '';
+    const icon = document.createElement('span');
+    icon.className = 'material-symbols-outlined';
+    icon.style.color = 'var(--color-green)';
+    icon.textContent = 'terminal';
+    const label = document.createElement('span');
+    label.textContent = 'Antigravity CLI';
+    activeTitle.appendChild(icon);
+    activeTitle.appendChild(label);
+    renderCliLanding();
+    loadCliStatus();
+  } else if (!activeCascadeId) {
+    const activeTitle = document.getElementById('active-title');
+    activeTitle.innerHTML = '<span>Console Dashboard</span>';
+    const chatContainer = document.getElementById('chat-container');
+    if (chatContainer) {
+      chatContainer.innerHTML = '<div class="chat-placeholder" id="chat-placeholder">' +
+        '<span class="material-symbols-outlined chat-placeholder-icon">chat_bubble_outline</span>' +
+        '<h3>No Active Conversation</h3>' +
+        '<p>Start a new chat or select an active run from the sidebar.</p>' +
+        '<button class="placeholder-new-chat" onclick="openProjectPicker()">' +
+          '<span class="material-symbols-outlined" style="font-size: 1.1rem;">add_circle</span>' +
+          '<span>New Chat</span>' +
+        '</button>' +
+      '</div>';
+    }
+  }
+
+  updateInputStates([]);
+}
+
+function renderCliLanding() {
+  const chatContainer = document.getElementById('chat-container');
+  if (!chatContainer) return;
+  chatContainer.innerHTML = '<div class="chat-placeholder" id="chat-placeholder">' +
+    '<span class="material-symbols-outlined chat-placeholder-icon">terminal</span>' +
+    '<h3>Antigravity CLI</h3>' +
+    '<p>Run headless agy prompts from your phone. Output streams back here.</p>' +
+    '</div>';
+}
+
+async function loadCliStatus() {
+  const badge = document.getElementById('cli-status-badge');
+  try {
+    const response = await fetch('/api/cli/status');
+    if (!response.ok) throw new Error('status ' + response.status);
+    const status = await response.json();
+    cliAvailable = !!status.available;
+    if (badge) {
+      badge.textContent = cliAvailable ? 'CLI ready' : 'CLI missing';
+      badge.classList.toggle('active', cliAvailable);
+      badge.title = status.path || 'Set AG_BRIDGE_AGY_PATH';
+    }
+  } catch (err) {
+    cliAvailable = false;
+    if (badge) {
+      badge.textContent = 'CLI offline';
+      badge.classList.remove('active');
+      badge.title = err.message;
+    }
+  } finally {
+    if (activeViewMode === 'cli') {
+      updateInputStates([]);
+    }
+  }
+}
+
+function appendCliOutputRow() {
+  const chatContainer = document.getElementById('chat-container');
+  const row = document.createElement('div');
+  row.className = 'message-row agent cli-row';
+
+  const avatarCol = document.createElement('div');
+  avatarCol.className = 'message-avatar-col';
+  const avatar = document.createElement('div');
+  avatar.className = 'avatar agent';
+  avatar.innerHTML = '<span class="material-symbols-outlined" style="font-size: 1rem;">terminal</span>';
+  avatarCol.appendChild(avatar);
+  row.appendChild(avatarCol);
+
+  const contentCol = document.createElement('div');
+  contentCol.className = 'message-content-col';
+  const senderName = document.createElement('div');
+  senderName.className = 'message-sender-name';
+  senderName.textContent = 'agy';
+  contentCol.appendChild(senderName);
+  const pre = document.createElement('pre');
+  pre.className = 'cli-output';
+  pre.textContent = '';
+  contentCol.appendChild(pre);
+  row.appendChild(contentCol);
+  chatContainer.appendChild(row);
+  chatContainer.scrollTop = chatContainer.scrollHeight;
+  return pre;
+}
+
+async function sendCliPrompt() {
+  const input = document.getElementById('prompt-input');
+  const prompt = input.value.trim();
+  if (!prompt || cliRunning || !cliAvailable) return;
+
+  input.value = '';
+  cliRunning = true;
+  updateInputStates([]);
+
+  const chatContainer = document.getElementById('chat-container');
+  const placeholder = document.getElementById('chat-placeholder');
+  if (placeholder) placeholder.remove();
+
+  const userFragment = document.createDocumentFragment();
+  appendMessageRow(userFragment, 'user', 'You', prompt);
+  chatContainer.appendChild(userFragment);
+  const outputEl = appendCliOutputRow();
+
+  cliAbortController = new AbortController();
+
+  try {
+    const response = await fetch('/api/cli/prompt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: cliAbortController.signal,
+      body: JSON.stringify({
+        prompt,
+        cwd: currentWorkspacePath || '',
+        model: document.getElementById('cli-model-input')?.value || '',
+        continueSession: document.getElementById('cli-continue-toggle')?.checked || false
+      })
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(text || 'CLI request failed with status ' + response.status);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      outputEl.textContent += decoder.decode(value, { stream: true });
+      chatContainer.scrollTop = chatContainer.scrollHeight;
+    }
+    outputEl.textContent += decoder.decode();
+  } catch (err) {
+    if (err.name !== 'AbortError') {
+      outputEl.textContent += '\n[bridge] ' + err.message + '\n';
+      showErrorInChat('CLI request failed: ' + err.message);
+    }
+  } finally {
+    cliRunning = false;
+    cliAbortController = null;
+    updateInputStates([]);
+  }
+}
+
+function stopCliPrompt() {
+  if (cliAbortController) {
+    cliAbortController.abort();
+  }
+}
+
 // Load trajectories once ready
 window.addEventListener('DOMContentLoaded', async () => {
   lastConnectionCheckTime = Date.now();
   lastModelLoadTime = Date.now();
   await checkConnectionStatus();
+  await loadCliStatus();
   await loadModels();
   await loadConversations();
   
@@ -658,13 +915,23 @@ window.addEventListener('DOMContentLoaded', async () => {
 
 function selectConversation(id, summary) {
   activeCascadeId = id;
-  document.getElementById('active-title').innerHTML = '<span class="material-symbols-outlined" style="color: var(--color-indigo-light);">chat</span><span>' + (summary || 'Untitled') + '</span>';
+  setViewMode('desktop');
+  const activeTitle = document.getElementById('active-title');
+  activeTitle.innerHTML = '';
+  const icon = document.createElement('span');
+  icon.className = 'material-symbols-outlined';
+  icon.style.color = 'var(--color-indigo-light)';
+  icon.textContent = 'chat';
+  const label = document.createElement('span');
+  label.textContent = summary || 'Untitled';
+  activeTitle.appendChild(icon);
+  activeTitle.appendChild(label);
   
   // Update selected state in sidebar
   const items = document.querySelectorAll('.convo-item');
   items.forEach(el => {
     el.classList.remove('selected');
-    if (el.innerHTML.includes(id.substring(0, 8))) {
+    if (el.dataset.cascadeId === id) {
       el.classList.add('selected');
     }
   });
@@ -804,6 +1071,7 @@ function renderTrajectorySteps(steps, data) {
     const type = step.type;
     const status = step.status || '';
     const isWaiting = (status === 'CORTEX_STEP_STATUS_WAITING' || status === 'waiting');
+    const stepIndex = Number.isInteger(step.bridgeOriginalStepIndex) ? step.bridgeOriginalStepIndex : index;
 
     // 1. User Inputs
     if (type === 'CORTEX_STEP_TYPE_USER_INPUT' && step.userInput) {
@@ -841,7 +1109,7 @@ function renderTrajectorySteps(steps, data) {
 
       // Render approval card if this step is WAITING for user interaction
       if (isWaiting) {
-        appendApprovalCard(fragment, index, step);
+        appendApprovalCard(fragment, stepIndex, step);
       }
     }
 
@@ -852,7 +1120,7 @@ function renderTrajectorySteps(steps, data) {
       const output = cmd.output || cmd.errorMessage || '';
       const detail = 'Command:\n' + cmdLine + '\n\nCwd:\n' + (cmd.cwd || '') + '\n\nExit Code:\n' + (cmd.exitCode !== undefined ? cmd.exitCode : 'Pending') + '\n\nOutput:\n' + output;
       appendToolAccordion(fragment, 'run_command', cmdLine, status, detail, 'terminal');
-      if (isWaiting) appendApprovalCard(fragment, index, step);
+      if (isWaiting) appendApprovalCard(fragment, stepIndex, step);
     }
 
     else if (type === 'CORTEX_STEP_TYPE_LIST_DIRECTORY' && step.listDirectory) {
@@ -860,7 +1128,7 @@ function renderTrajectorySteps(steps, data) {
       const path = ld.directoryPathUri || '';
       const detail = 'Directory:\n' + path + '\n\n' + (step.error ? 'Error:\n' + JSON.stringify(step.error, null, 2) : 'Listing completed.');
       appendToolAccordion(fragment, 'list_dir', path, status, detail, 'folder');
-      if (isWaiting) appendApprovalCard(fragment, index, step);
+      if (isWaiting) appendApprovalCard(fragment, stepIndex, step);
     }
 
     else if (type === 'CORTEX_STEP_TYPE_VIEW_FILE' && step.viewFile) {
@@ -868,7 +1136,7 @@ function renderTrajectorySteps(steps, data) {
       const path = vf.absolutePathUri || '';
       const detail = 'File:\n' + path + '\n\nContent:\n' + (vf.content || '');
       appendToolAccordion(fragment, 'view_file', path, status, detail, 'visibility');
-      if (isWaiting) appendApprovalCard(fragment, index, step);
+      if (isWaiting) appendApprovalCard(fragment, stepIndex, step);
     }
 
     else if (type === 'CORTEX_STEP_TYPE_GREP_SEARCH' && step.grepSearch) {
@@ -884,7 +1152,7 @@ function renderTrajectorySteps(steps, data) {
         detail += gs.rawOutput || 'No matches found.';
       }
       appendToolAccordion(fragment, 'grep_search', query, status, detail, 'search');
-      if (isWaiting) appendApprovalCard(fragment, index, step);
+      if (isWaiting) appendApprovalCard(fragment, stepIndex, step);
     }
 
     else if (type === 'CORTEX_STEP_TYPE_CODE_ACTION' && step.codeAction) {
@@ -917,14 +1185,14 @@ function renderTrajectorySteps(steps, data) {
         detail += '\nResult:\n' + JSON.stringify(ca.actionResult, null, 2);
       }
       appendToolAccordion(fragment, toolName, subtitle, status, detail, 'edit');
-      if (isWaiting) appendApprovalCard(fragment, index, step);
+      if (isWaiting) appendApprovalCard(fragment, stepIndex, step);
     }
 
     else if (type === 'CORTEX_STEP_TYPE_SEARCH_WEB' && step.searchWeb) {
       const sw = step.searchWeb;
       const detail = 'Query:\n' + sw.query + '\n\nSummary:\n' + (sw.summary || '');
       appendToolAccordion(fragment, 'search_web', sw.query, status, detail, 'language');
-      if (isWaiting) appendApprovalCard(fragment, index, step);
+      if (isWaiting) appendApprovalCard(fragment, stepIndex, step);
     }
 
     else if (type === 'CORTEX_STEP_TYPE_ASK_QUESTION' && step.askQuestion) {
@@ -941,7 +1209,7 @@ function renderTrajectorySteps(steps, data) {
         });
       }
       appendToolAccordion(fragment, 'ask_question', 'Question for User', status, detail, 'help_outline');
-      if (isWaiting) appendApprovalCard(fragment, index, step);
+      if (isWaiting) appendApprovalCard(fragment, stepIndex, step);
     }
 
     else if (type === 'CORTEX_STEP_TYPE_ERROR_MESSAGE' && step.errorMessage) {
@@ -954,7 +1222,7 @@ function renderTrajectorySteps(steps, data) {
 
     // Catch-all: if ANY step type is WAITING and we didn't already render an approval card
     else if (isWaiting) {
-      appendApprovalCard(fragment, index, step);
+      appendApprovalCard(fragment, stepIndex, step);
     }
   });
 
@@ -1145,6 +1413,10 @@ function appendToolAccordion(fragment, name, subtitle, status, detail, iconName)
 
 // Send messages proxy
 async function sendPrompt() {
+  if (activeViewMode === 'cli') {
+    return sendCliPrompt();
+  }
+
   const input = document.getElementById('prompt-input');
   const prompt = input.value.trim();
   if ((!prompt && !attachedImage) || !activeCascadeId || isThinking) return;
