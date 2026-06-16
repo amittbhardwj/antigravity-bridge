@@ -1,0 +1,19 @@
+{
+  "name": "Antigravity Bridge",
+  "short_name": "Antigravity",
+  "description": "Remote control Antigravity desktop and agy CLI from your phone over Tailscale.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b0d10",
+  "theme_color": "#0b0d10",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

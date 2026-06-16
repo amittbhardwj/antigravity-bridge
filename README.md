@@ -57,7 +57,16 @@ The built-in web app is the primary mobile client. It has a top-bar mode switch:
 - **Desktop:** chat against active Antigravity desktop cascades.
 - **CLI:** send prompts to `agy -p`, optionally with a model and `--continue`.
 
-CLI output streams into the page as plain terminal text. If the phone disconnects or the request times out, the bridge terminates the child process.
+CLI output streams into a transcript with timestamps, status labels, copy buttons, and recent history saved in the browser.
+
+### Install on Phone
+
+1. Open the bridge URL on your Tailscale-connected phone.
+2. Tap **Setup** in the top bar.
+3. Scan the QR code from another device or copy the login URL.
+4. Use your browser's **Add to Home Screen** / **Install App** action.
+
+The PWA service worker caches only the static app shell. API calls, prompt text, CLI output, and tokenized setup responses are not cached.
 
 ---
 
@@ -103,6 +112,16 @@ For mobile performance, long trajectories are truncated to the latest steps. Eac
   ```
 - **Response:** streamed `text/plain` output from `agy`.
 
+### Setup Status
+
+- **Route:** `GET /api/setup/status`
+- **Response:** bridge URL, login URL, Tailscale status, Antigravity desktop status, CLI status, LaunchAgent status, and PWA asset paths.
+
+### Login QR
+
+- **Route:** `GET /api/setup/qr.svg`
+- **Response:** no-store SVG QR code for the current bridge login URL.
+
 ---
 
 ## LaunchAgent
@@ -126,6 +145,7 @@ If you want token auth under LaunchAgent, run `npm run agent:install` with `AG_B
 npm test
 node --check bridge.js
 node --check app.js
+node --check sw.js
 ```
 
 ---
