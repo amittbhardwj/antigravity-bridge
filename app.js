@@ -123,7 +123,7 @@ function updateInputStates(steps) {
     const attachBtn = document.getElementById('attach-btn');
     if (inputEl) {
       inputEl.disabled = cliRunning || !cliAvailable;
-      inputEl.placeholder = cliAvailable ? (cliRunning ? "Antigravity CLI is running..." : "Send prompt to agy CLI...") : "agy CLI unavailable on the Mac";
+      inputEl.placeholder = cliAvailable ? (cliRunning ? "Antigravity CLI is working..." : "Ask Antigravity Bridge") : "CLI unavailable on this Mac";
     }
     if (btnEl) btnEl.disabled = cliRunning || !cliAvailable;
     if (attachBtn) attachBtn.disabled = true;
@@ -655,15 +655,7 @@ async function loadConversations() {
       listContainer.appendChild(convoDiv);
     });
 
-    // Auto select current trajectory if none is selected
-    const defaultId = '63bb7f9f-cae1-41aa-b525-433774e577e1';
-    if (!activeCascadeId) {
-      if (summaries[defaultId]) {
-        selectConversation(defaultId, summaries[defaultId].summary);
-      } else if (keys.length > 0) {
-        selectConversation(keys[0], summaries[keys[0]].summary);
-      }
-    }
+    // Keep the Gemini-style home screen until the user chooses a run.
   } catch (err) {
     console.debug('Runs unavailable:', err.message);
     listContainer.innerHTML = '<div style="font-size: 0.8rem; color: var(--color-red); padding: 1rem; text-align: center;">Error loading runs</div>';
@@ -793,20 +785,20 @@ function setViewMode(mode) {
     icon.style.color = 'var(--color-green)';
     icon.textContent = 'terminal';
     const label = document.createElement('span');
-    label.textContent = 'Antigravity CLI';
+    label.textContent = 'CLI mode';
     activeTitle.appendChild(icon);
     activeTitle.appendChild(label);
     renderCliLanding();
     loadCliStatus();
   } else if (!activeCascadeId) {
     const activeTitle = document.getElementById('active-title');
-    activeTitle.innerHTML = '<span>Console Dashboard</span>';
+    activeTitle.innerHTML = '<span>Antigravity Bridge</span>';
     const chatContainer = document.getElementById('chat-container');
     if (chatContainer) {
       chatContainer.innerHTML = '<div class="chat-placeholder" id="chat-placeholder">' +
-        '<span class="material-symbols-outlined chat-placeholder-icon">chat_bubble_outline</span>' +
-        '<h3>No Active Conversation</h3>' +
-        '<p>Start a new chat or select an active run from the sidebar.</p>' +
+        '<span class="material-symbols-outlined chat-placeholder-icon">auto_awesome</span>' +
+        '<h3>Hi, Amitt</h3>' +
+        '<p>How can I help with your Mac today?</p>' +
         '<button class="placeholder-new-chat" onclick="openProjectPicker()">' +
           '<span class="material-symbols-outlined" style="font-size: 1.1rem;">add_circle</span>' +
           '<span>New Chat</span>' +
@@ -827,8 +819,8 @@ function renderCliLanding() {
   }
   chatContainer.innerHTML = '<div class="chat-placeholder" id="chat-placeholder">' +
     '<span class="material-symbols-outlined chat-placeholder-icon">terminal</span>' +
-    '<h3>Antigravity CLI</h3>' +
-    '<p>Run headless agy prompts from your phone. Output streams back here.</p>' +
+    '<h3>CLI mode</h3>' +
+    '<p>Ask the Antigravity CLI from your phone. Output streams back here.</p>' +
     '</div>';
 }
 
@@ -1077,7 +1069,7 @@ function renderSetupPanel(status) {
       '<div class="setup-qr"><img src="/api/setup/qr.svg?ts=' + Date.now() + '" alt="Bridge login QR code"></div>' +
       '<div>' +
         '<div class="modal-section-label">Phone Login</div>' +
-        '<div style="color:#e2e8f0; font-weight:700; font-size:1rem;">Scan from a Tailscale-connected device</div>' +
+        '<div style="color:var(--text-primary); font-weight:700; font-size:1rem;">Scan from a Tailscale-connected device</div>' +
         '<div class="setup-url" id="setup-login-url">' + escapeHtml(bridge.loginUrl || bridge.publicUrl || '') + '</div>' +
         '<button class="modal-btn modal-btn-secondary" style="margin-top:0.65rem;" onclick="installPwaIfAvailable()">Install App</button>' +
       '</div>' +
@@ -1171,7 +1163,7 @@ function selectConversation(id, summary) {
 
   // Enable text inputs
   document.getElementById('prompt-input').disabled = false;
-  document.getElementById('prompt-input').placeholder = "Send message to agent...";
+  document.getElementById('prompt-input').placeholder = "Ask Antigravity Bridge";
   document.getElementById('send-btn').disabled = false;
   const attachBtn = document.getElementById('attach-btn');
   if (attachBtn) attachBtn.disabled = false;
