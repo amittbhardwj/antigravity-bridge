@@ -6,7 +6,12 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "start": "node bridge.js"
+    "start": "node bridge.js",
+    "test": "node --test",
+    "agent:install": "node scripts/manage-agent.js install",
+    "agent:uninstall": "node scripts/manage-agent.js uninstall",
+    "agent:status": "node scripts/manage-agent.js status",
+    "agent:plist": "node scripts/manage-agent.js plist"
   },
   "dependencies": {
     "express": "^4.19.2"

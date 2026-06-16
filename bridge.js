@@ -1,104 +1,141 @@
 import express from 'express';
-import { execSync, exec } from 'child_process';
+import { execSync, execFileSync, exec, spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { Readable } from 'stream';
+import { pathToFileURL } from 'url';
 
 // Core initialization
 const app = express();
-const DEFAULT_PORT = 8080;
+const DEFAULT_PORT = Number(process.env.AG_BRIDGE_PORT || process.env.PORT || 8080);
+const AUTH_TOKEN = process.env.AG_BRIDGE_AUTH_TOKEN || process.env.BRIDGE_AUTH_TOKEN || '';
+const CLI_TIMEOUT_MS = Number(process.env.AG_BRIDGE_CLI_TIMEOUT_MS || 5 * 60 * 1000);
+const MAX_PROMPT_CHARS = Number(process.env.AG_BRIDGE_MAX_PROMPT_CHARS || 24000);
+const TRAJECTORY_STEP_LIMIT = Number(process.env.AG_BRIDGE_TRAJECTORY_STEP_LIMIT || 60);
 
 /**
  * Robustly detects and extracts the current active Antigravity session credentials.
  */
-function getAntigravityCredentials() {
-  let pid = null;
-  let csrfToken = null;
+function parseLanguageServerProcessLine(line) {
+  if (!line.includes('language_server') || !line.includes('--csrf_token')) {
+    return null;
+  }
+
+  const pidMatch = line.trim().match(/^\S+\s+(\d+)\s+/);
+  const csrfMatch = line.match(/--csrf_token(?:=|\s+)(\S+)/);
+  const httpMatch = line.match(/--http_port(?:=|\s+)(\d+)/);
+  const httpsMatch = line.match(/--https_port(?:=|\s+)(\d+)/);
+
+  return {
+    pid: pidMatch ? Number(pidMatch[1]) : null,
+    csrfToken: csrfMatch ? csrfMatch[1] : null,
+    httpPort: httpMatch ? Number(httpMatch[1]) : null,
+    httpsPort: httpsMatch ? Number(httpsMatch[1]) : null
+  };
+}
+
+function parseLanguageServerLogPorts(logContent) {
+  const lines = logContent.split('\n').reverse();
   let httpPort = null;
   let httpsPort = null;
 
-  // 1. Scan the process list for the CSRF token and PID
+  for (const line of lines) {
+    if (!httpsPort) {
+      const httpsMatch = line.match(/listening on random port at (\d+) for HTTPS \(gRPC\)/i);
+      if (httpsMatch) {
+        httpsPort = Number(httpsMatch[1]);
+      }
+    }
+    if (!httpPort) {
+      const httpMatch = line.match(/listening on random port at (\d+) for HTTP(?:\s|$)/i);
+      if (httpMatch) {
+        httpPort = Number(httpMatch[1]);
+      }
+    }
+    if (httpPort && httpsPort) {
+      break;
+    }
+  }
+
+  return { httpPort, httpsPort };
+}
+
+function getLanguageServerProcess() {
   try {
     const psOutput = execSync('ps aux | grep -i "[A]ntigravity"', { encoding: 'utf8' });
-    const lines = psOutput.split('\n');
-    for (const line of lines) {
-      if (line.includes('language_server') && line.includes('--csrf_token')) {
-        const csrfMatch = line.match(/--csrf_token\s+([a-f0-9\-]+)/);
-        if (csrfMatch) {
-          csrfToken = csrfMatch[1];
-        }
-        const parts = line.trim().split(/\s+/);
-        if (parts.length > 1) {
-          pid = parseInt(parts[1], 10);
-        }
-        break;
+    for (const line of psOutput.split('\n')) {
+      const parsed = parseLanguageServerProcessLine(line);
+      if (parsed?.pid && parsed?.csrfToken) {
+        return parsed;
       }
     }
   } catch (err) {
     console.debug('Failed to get credentials from process list:', err.message);
   }
+  return { pid: null, csrfToken: null, httpPort: null, httpsPort: null };
+}
 
-  // 2. Read logs to extract dynamic ports
+function getPortsFromLsof(pid) {
+  const ports = [];
+  if (!pid) {
+    return { httpPort: null, httpsPort: null };
+  }
+
+  try {
+    const lsofOutput = execSync(`lsof -nP -a -p ${pid} -iTCP -sTCP:LISTEN`, { encoding: 'utf8' });
+    for (const line of lsofOutput.split('\n')) {
+      const portMatch = line.match(/(?:127\.0\.0\.1|localhost|\*)[:.](\d+)\s+\(LISTEN\)/);
+      if (portMatch) {
+        ports.push(Number(portMatch[1]));
+      }
+    }
+  } catch (err) {
+    console.debug('Failed to query lsof for ports:', err.message);
+  }
+
+  ports.sort((a, b) => a - b);
+  return {
+    httpsPort: ports[0] || null,
+    httpPort: ports[1] || ports[0] || null
+  };
+}
+
+function getPortsFromLanguageServerLog() {
   try {
     const logPath = path.join(os.homedir(), 'Library/Logs/Antigravity/language_server.log');
     if (fs.existsSync(logPath)) {
-      const logContent = fs.readFileSync(logPath, 'utf8');
-      const lines = logContent.split('\n').reverse(); // Scan bottom-up
-      
-      let foundHttp = false;
-      let foundHttps = false;
-      
-      for (const line of lines) {
-        if (!foundHttps) {
-          const httpsMatch = line.match(/listening on random port at (\d+) for HTTPS \(gRPC\)/i);
-          if (httpsMatch) {
-            httpsPort = parseInt(httpsMatch[1], 10);
-            foundHttps = true;
-          }
-        }
-        if (!foundHttp) {
-          const httpMatch = line.match(/listening on random port at (\d+) for HTTP/i);
-          if (httpMatch) {
-            httpPort = parseInt(httpMatch[1], 10);
-            foundHttp = true;
-          }
-        }
-        if (foundHttp && foundHttps) {
-          break;
-        }
-      }
+      return parseLanguageServerLogPorts(fs.readFileSync(logPath, 'utf8'));
     }
   } catch (err) {
     console.debug('Failed to read logs for ports:', err.message);
   }
+  return { httpPort: null, httpsPort: null };
+}
 
-  // 3. Fallback: query lsof using PID if ports weren't in the logs
-  if (pid && (!httpPort || !httpsPort)) {
-    try {
-      const lsofOutput = execSync(`lsof -a -p ${pid} -i -P`, { encoding: 'utf8' });
-      const lines = lsofOutput.split('\n');
-      const ports = [];
-      for (const line of lines) {
-        if (line.includes('localhost') && line.includes('(LISTEN)')) {
-          const portMatch = line.match(/:(\d+)\s+/);
-          if (portMatch) {
-            ports.push(parseInt(portMatch[1], 10));
-          }
-        }
-      }
-      if (ports.length > 0) {
-        ports.sort((a, b) => a - b);
-        if (ports.length >= 2) {
-          httpsPort = ports[0];
-          httpPort = ports[1];
-        } else if (ports.length === 1) {
-          httpPort = ports[0];
-        }
-      }
-    } catch (err) {
-      console.debug('Failed to query lsof for ports:', err.message);
-    }
+function getAntigravityCredentials() {
+  const processCreds = getLanguageServerProcess();
+  let { pid, csrfToken, httpPort, httpsPort } = processCreds;
+
+  if (!pid || !csrfToken) {
+    return {
+      pid: null,
+      csrfToken: null,
+      httpPort: null,
+      httpsPort: null,
+      running: false,
+      status: 'process_not_found'
+    };
+  }
+
+  const lsofPorts = getPortsFromLsof(pid);
+  httpPort = lsofPorts.httpPort || httpPort;
+  httpsPort = lsofPorts.httpsPort || httpsPort;
+
+  if (!httpPort || !httpsPort) {
+    const logPorts = getPortsFromLanguageServerLog();
+    httpPort = httpPort || logPorts.httpPort;
+    httpsPort = httpsPort || logPorts.httpsPort;
   }
 
   return { 
@@ -106,13 +143,20 @@ function getAntigravityCredentials() {
     csrfToken, 
     httpPort, 
     httpsPort,
-    running: !!(pid && csrfToken && httpPort)
+    running: !!(pid && csrfToken && httpPort),
+    status: httpPort ? 'running' : 'port_not_found'
   };
 }
 
 /**
  * Detects the local machine's Tailscale IPv4 address.
  */
+function pickTailscaleIp(output) {
+  return (output || '')
+    .split(/\s+/)
+    .find(ip => /^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(ip)) || null;
+}
+
 function getTailscaleIp() {
   try {
     const paths = ['/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale', '/Applications/Tailscale.app/Contents/Resources/bin/tailscale', 'tailscale'];
@@ -123,12 +167,165 @@ function getTailscaleIp() {
         break;
       }
     }
-    const ip = execSync(`${tailscaleCmd} ip -4`, { encoding: 'utf8' }).trim();
-    if (ip && !ip.includes('Error')) return ip;
+    const ip = pickTailscaleIp(execSync(`${tailscaleCmd} ip -4`, { encoding: 'utf8' }));
+    if (ip) return ip;
   } catch (err) {
     console.warn('Tailscale is not active or tailscale CLI is not in PATH.');
   }
   return null;
+}
+
+function resolveBindHost(tailscaleIp = getTailscaleIp()) {
+  if (process.env.AG_BRIDGE_HOST || process.env.HOST) {
+    return process.env.AG_BRIDGE_HOST || process.env.HOST;
+  }
+  return tailscaleIp || '127.0.0.1';
+}
+
+function getPublicHost(bindHost, tailscaleIp) {
+  if (bindHost === '0.0.0.0' || bindHost === '::') {
+    return tailscaleIp || '127.0.0.1';
+  }
+  return bindHost;
+}
+
+function isAuthorizedRequest(req, token = AUTH_TOKEN) {
+  if (!token) return true;
+
+  const auth = req.headers.authorization || '';
+  if (auth === `Bearer ${token}`) return true;
+  if (req.headers['x-bridge-token'] === token) return true;
+  if (req.query?.token === token || req.query?.bridgeToken === token) return true;
+  if (getCookie(req.headers.cookie, 'ag_bridge_token') === token) return true;
+  return false;
+}
+
+function getCookie(cookieHeader, name) {
+  const cookies = String(cookieHeader || '').split(';');
+  for (const cookie of cookies) {
+    const [rawKey, ...rawValue] = cookie.trim().split('=');
+    if (rawKey === name) {
+      return decodeURIComponent(rawValue.join('='));
+    }
+  }
+  return '';
+}
+
+function requireBridgeAuth(req, res, next) {
+  if (req.path === '/app.js') {
+    return next();
+  }
+  if (AUTH_TOKEN && (req.query?.token === AUTH_TOKEN || req.query?.bridgeToken === AUTH_TOKEN)) {
+    res.cookie('ag_bridge_token', AUTH_TOKEN, {
+      httpOnly: true,
+      sameSite: 'lax',
+      maxAge: 30 * 24 * 60 * 60 * 1000
+    });
+  }
+  if (isAuthorizedRequest(req)) {
+    return next();
+  }
+
+  if (req.accepts('html')) {
+    return res.status(401).send('<!doctype html><title>Unauthorized</title><h1>Unauthorized</h1><p>Open the bridge URL with ?token=YOUR_TOKEN or send an Authorization bearer token.</p>');
+  }
+  return res.status(401).json({ error: 'unauthorized' });
+}
+
+app.use(requireBridgeAuth);
+
+function getAgyPath() {
+  const candidates = [
+    process.env.AG_BRIDGE_AGY_PATH,
+    path.join(os.homedir(), '.local/bin/agy'),
+    '/usr/local/bin/agy',
+    '/opt/homebrew/bin/agy',
+    'agy'
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (candidate === 'agy') {
+      try {
+        return execSync('command -v agy', { encoding: 'utf8', shell: '/bin/zsh' }).trim() || null;
+      } catch {
+        continue;
+      }
+    }
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function getAgyVersion(agyPath = getAgyPath()) {
+  if (!agyPath) return null;
+  try {
+    const output = execFileSync(agyPath, ['--version'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] });
+    return output.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function getCliStatus() {
+  const agyPath = getAgyPath();
+  return {
+    available: !!agyPath,
+    path: agyPath,
+    version: getAgyVersion(agyPath),
+    timeoutMs: CLI_TIMEOUT_MS,
+    maxPromptChars: MAX_PROMPT_CHARS
+  };
+}
+
+function normalizeCliWorkingDirectory(input) {
+  const fallback = process.env.AG_BRIDGE_CLI_CWD || process.cwd();
+  if (!input || typeof input !== 'string') {
+    return fallback;
+  }
+
+  const expanded = input.startsWith('~/')
+    ? path.join(os.homedir(), input.slice(2))
+    : input;
+  const resolved = path.resolve(expanded);
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+    return fallback;
+  }
+  return resolved;
+}
+
+function buildAgyPromptArgs({ prompt, model, continueSession, extraDirs = [] }) {
+  const args = ['-p', prompt, '--print-timeout', `${Math.ceil(CLI_TIMEOUT_MS / 1000)}s`];
+  if (model) {
+    args.push('--model', model);
+  }
+  if (continueSession) {
+    args.push('--continue');
+  }
+  for (const dir of extraDirs) {
+    if (typeof dir === 'string' && dir.trim()) {
+      args.push('--add-dir', dir.trim());
+    }
+  }
+  return args;
+}
+
+function limitTrajectoryStepsForClient(parsed, limit = TRAJECTORY_STEP_LIMIT) {
+  if (!parsed?.trajectory?.steps || parsed.trajectory.steps.length <= limit) {
+    return parsed;
+  }
+
+  const totalSteps = parsed.trajectory.steps.length;
+  const startIndex = totalSteps - limit;
+  parsed.trajectory.steps = parsed.trajectory.steps.slice(-limit).map((step, index) => ({
+    ...step,
+    bridgeOriginalStepIndex: startIndex + index
+  }));
+  parsed.truncated = true;
+  parsed.totalStepsCount = totalSteps;
+  parsed.truncatedFromStepIndex = startIndex;
+  return parsed;
 }
 
 // ---------------------------------------------------------------------------
@@ -139,13 +336,18 @@ function getTailscaleIp() {
 app.get('/status', (req, res) => {
   const creds = getAntigravityCredentials();
   const tailscaleIp = getTailscaleIp();
+  const bindHost = resolveBindHost(tailscaleIp);
   res.json({
     bridge: {
       status: 'online',
-      tailscaleIp: tailscaleIp || '127.0.0.1 (Tailscale offline)',
-      port: DEFAULT_PORT
+      tailscaleIp: tailscaleIp || null,
+      bindHost,
+      publicUrl: `http://${getPublicHost(bindHost, tailscaleIp)}:${DEFAULT_PORT}`,
+      port: DEFAULT_PORT,
+      authRequired: !!AUTH_TOKEN
     },
-    antigravity: creds
+    antigravity: creds,
+    cli: getCliStatus()
   });
 });
 
@@ -228,6 +430,96 @@ async function readBody(req) {
     req.on('error', err => reject(err));
   });
 }
+
+async function readJsonBody(req) {
+  const body = await readBody(req);
+  return body && typeof body === 'object' ? body : {};
+}
+
+app.get('/api/cli/status', (req, res) => {
+  res.json(getCliStatus());
+});
+
+app.post('/api/cli/prompt', async (req, res) => {
+  const agyPath = getAgyPath();
+  if (!agyPath) {
+    return res.status(503).json({
+      error: 'agy_not_found',
+      message: 'Antigravity CLI was not found. Set AG_BRIDGE_AGY_PATH or install agy in ~/.local/bin.'
+    });
+  }
+
+  const body = await readJsonBody(req);
+  const prompt = String(body.prompt || '').trim();
+  if (!prompt) {
+    return res.status(400).json({ error: 'missing_prompt' });
+  }
+  if (prompt.length > MAX_PROMPT_CHARS) {
+    return res.status(413).json({
+      error: 'prompt_too_large',
+      maxPromptChars: MAX_PROMPT_CHARS
+    });
+  }
+
+  const cwd = normalizeCliWorkingDirectory(body.cwd);
+  const args = buildAgyPromptArgs({
+    prompt,
+    model: typeof body.model === 'string' ? body.model.trim() : '',
+    continueSession: body.continueSession === true,
+    extraDirs: Array.isArray(body.extraDirs) ? body.extraDirs : []
+  });
+
+  res.status(200);
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const child = spawn(agyPath, args, {
+    cwd,
+    env: {
+      ...process.env,
+      FORCE_COLOR: '0',
+      NO_COLOR: '1'
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+
+  let finished = false;
+  const finish = (message) => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    if (message) {
+      res.write(message);
+    }
+    res.end();
+  };
+
+  const timer = setTimeout(() => {
+    child.kill('SIGTERM');
+    setTimeout(() => {
+      if (!finished) child.kill('SIGKILL');
+    }, 2000).unref();
+    finish(`\n[bridge] agy timed out after ${Math.round(CLI_TIMEOUT_MS / 1000)}s\n`);
+  }, CLI_TIMEOUT_MS);
+  timer.unref();
+
+  req.on('close', () => {
+    if (!finished) {
+      child.kill('SIGTERM');
+    }
+  });
+
+  child.stdout.on('data', chunk => res.write(chunk));
+  child.stderr.on('data', chunk => res.write(chunk));
+  child.on('error', err => {
+    finish(`\n[bridge] failed to start agy: ${err.message}\n`);
+  });
+  child.on('close', code => {
+    finish(code === 0 ? '' : `\n[bridge] agy exited with code ${code}\n`);
+  });
+});
 
 // Loads a fallback model configuration cloned from the active setup
 let defaultConfig = null;
@@ -390,12 +682,10 @@ app.post('/exa.language_server_pb.LanguageServerService/:method', async (req, re
       try {
         responseText = await response.text();
         const parsed = JSON.parse(responseText);
-        if (parsed?.trajectory?.steps && parsed.trajectory.steps.length > 60) {
-          const totalSteps = parsed.trajectory.steps.length;
-          parsed.trajectory.steps = parsed.trajectory.steps.slice(-60);
-          parsed.truncated = true;
-          parsed.totalStepsCount = totalSteps;
-          console.log(`[Proxy] Truncated GetCascadeTrajectory steps from ${totalSteps} to 60 for performance`);
+        const originalStepCount = parsed?.trajectory?.steps?.length || 0;
+        limitTrajectoryStepsForClient(parsed);
+        if (parsed.truncated) {
+          console.log(`[Proxy] Truncated GetCascadeTrajectory steps from ${originalStepCount} to ${TRAJECTORY_STEP_LIMIT} for performance`);
         }
         res.send(JSON.stringify(parsed));
       } catch (e) {
@@ -416,6 +706,7 @@ app.post('/exa.language_server_pb.LanguageServerService/:method', async (req, re
 
 // Serve external application JS file
 app.get('/app.js', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.sendFile(path.join(process.cwd(), 'app.js'));
 });
 
@@ -1013,6 +1304,58 @@ app.get('/', (req, res) => {
       flex-shrink: 0;
     }
 
+    .mode-switch {
+      display: inline-flex;
+      align-items: center;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .mode-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-family: var(--font-ui);
+      font-size: 0.76rem;
+      font-weight: 650;
+      padding: 0.35rem 0.55rem;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .mode-btn .material-symbols-outlined {
+      font-size: 1rem;
+    }
+
+    .mode-btn.active {
+      background: rgba(79, 70, 229, 0.18);
+      color: #fff;
+    }
+
+    .cli-status-badge {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--color-red);
+      border: 1px solid rgba(239, 68, 68, 0.22);
+      background: rgba(239, 68, 68, 0.06);
+      padding: 0.3rem 0.55rem;
+      border-radius: 6px;
+      white-space: nowrap;
+    }
+
+    .cli-status-badge.active {
+      color: var(--color-green);
+      border-color: rgba(16, 185, 129, 0.28);
+      background: rgba(16, 185, 129, 0.07);
+    }
+
     .mac-badge {
       font-family: var(--font-mono);
       font-size: 0.7rem;
@@ -1457,6 +1800,23 @@ app.get('/', (req, res) => {
       font-size: 0.85rem;
     }
 
+    .cli-output {
+      width: 100%;
+      min-height: 120px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+      margin: 0;
+      padding: 0.85rem 1rem;
+      border-radius: 8px;
+      border: 1px solid var(--border-color);
+      background: #070a0d;
+      color: #cbd5e1;
+      font-family: var(--font-mono);
+      font-size: 0.83rem;
+      line-height: 1.55;
+    }
+
     /* System Message rows style */
     .message-row.system {
       background: transparent;
@@ -1488,6 +1848,48 @@ app.get('/', (req, res) => {
       padding: 0.25rem 0.5rem;
       border-radius: 20px;
       align-items: center;
+    }
+
+    .cli-options {
+      max-width: 800px;
+      margin: 0 auto 0.6rem auto;
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      color: var(--text-muted);
+      font-size: 0.75rem;
+    }
+
+    .cli-model-input {
+      width: 170px;
+      background: #11151d;
+      border: 1px solid var(--border-color);
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      padding: 0.42rem 0.55rem;
+      border-radius: 7px;
+      outline: none;
+    }
+
+    .cli-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      white-space: nowrap;
+    }
+
+    .cli-stop-btn {
+      margin-left: auto;
+      border: 1px solid rgba(239, 68, 68, 0.25);
+      background: rgba(239, 68, 68, 0.08);
+      color: #fca5a5;
+      font-family: var(--font-ui);
+      font-size: 0.75rem;
+      font-weight: 650;
+      padding: 0.4rem 0.65rem;
+      border-radius: 7px;
+      cursor: pointer;
     }
 
     .chat-input {
@@ -1677,6 +2079,23 @@ app.get('/', (req, res) => {
       }
       .topbar-right {
         gap: 0.5rem;
+      }
+      .mode-switch {
+        order: -1;
+      }
+      .mode-btn span:last-child {
+        display: none;
+      }
+      .cli-status-badge {
+        display: none;
+      }
+      .cli-options {
+        flex-wrap: wrap;
+        gap: 0.45rem;
+      }
+      .cli-model-input {
+        flex: 1;
+        min-width: 130px;
       }
     }
 
@@ -2009,6 +2428,17 @@ app.get('/', (req, res) => {
       </div>
       
       <div class="topbar-right">
+        <div class="mode-switch" aria-label="Control mode">
+          <button class="mode-btn active" data-mode="desktop" onclick="setViewMode('desktop')" title="Use Antigravity desktop session">
+            <span class="material-symbols-outlined">chat</span>
+            <span>Desktop</span>
+          </button>
+          <button class="mode-btn" data-mode="cli" onclick="setViewMode('cli')" title="Use agy CLI">
+            <span class="material-symbols-outlined">terminal</span>
+            <span>CLI</span>
+          </button>
+        </div>
+        <div id="cli-status-badge" class="cli-status-badge">CLI check</div>
         <div id="quota-badge" class="quota-badge" style="display: none;">
           <span id="quota-dot" class="quota-dot"></span>
           <span id="quota-text"></span>
@@ -2049,6 +2479,14 @@ app.get('/', (req, res) => {
 
     <!-- Footer Input Bar -->
     <div class="footer">
+      <div class="cli-options" id="cli-options" style="display: none;">
+        <input class="cli-model-input" id="cli-model-input" type="text" placeholder="model (optional)">
+        <label class="cli-toggle">
+          <input id="cli-continue-toggle" type="checkbox">
+          <span>continue</span>
+        </label>
+        <button class="cli-stop-btn" onclick="stopCliPrompt()">Stop CLI</button>
+      </div>
       <div class="image-preview-container" id="image-preview-container" style="display: none;"></div>
       <div class="input-wrapper">
         <button class="attach-btn" id="attach-btn" onclick="triggerAttachImage()" disabled title="Attach Image">
@@ -2101,19 +2539,47 @@ app.get('/', (req, res) => {
   `);
 });
 
-// Start the server
-const port = DEFAULT_PORT;
-const tailscaleIp = getTailscaleIp();
-const host = '0.0.0.0';
+function startServer() {
+  const port = DEFAULT_PORT;
+  const tailscaleIp = getTailscaleIp();
+  const host = resolveBindHost(tailscaleIp);
+  const publicHost = getPublicHost(host, tailscaleIp);
 
-app.listen(port, host, () => {
+  return app.listen(port, host, () => {
   console.log(`\n==================================================`);
   console.log(`🚀 Antigravity Tailscale Bridge is running!`);
   console.log(`📡 Local Access:      http://127.0.0.1:${port}`);
+    console.log(`🌐 Bound Interface:   ${host}:${port}`);
   if (tailscaleIp) {
-    console.log(`🔒 Tailscale Access:  http://${tailscaleIp}:${port}`);
+      const tokenSuffix = AUTH_TOKEN ? `?token=${encodeURIComponent(AUTH_TOKEN)}` : '';
+      console.log(`🔒 Tailscale Access:  http://${tailscaleIp}:${port}${tokenSuffix}`);
   } else {
-    console.log(`⚠️  Tailscale not detected. Server listening on localhost only.`);
+      console.log(`⚠️  Tailscale not detected. Server listening on localhost only.`);
   }
+    if (!AUTH_TOKEN) {
+      console.log(`⚠️  AG_BRIDGE_AUTH_TOKEN is not set. Relying on Tailnet access only.`);
+    }
+    console.log(`🤖 CLI Status:        ${getAgyPath() ? 'agy available' : 'agy not found'}`);
+    console.log(`📱 Open on phone:     http://${publicHost}:${port}${AUTH_TOKEN ? `?token=${encodeURIComponent(AUTH_TOKEN)}` : ''}`);
   console.log(`==================================================\n`);
 });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  startServer();
+}
+
+export {
+  app,
+  buildAgyPromptArgs,
+  getAntigravityCredentials,
+  getCliStatus,
+  isAuthorizedRequest,
+  limitTrajectoryStepsForClient,
+  normalizeCliWorkingDirectory,
+  parseLanguageServerLogPorts,
+  parseLanguageServerProcessLine,
+  pickTailscaleIp,
+  resolveBindHost,
+  startServer
+};
