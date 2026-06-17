@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.2 - 2026-06-17
+
+- Added a persistent Full access toggle in the mobile drawer for auto-approving Desktop mode action and permission prompts.
+- Added a header indicator when Full access is active, with one-tap disable from the top bar.
+- Kept Antigravity question prompts manual so auto-approval does not answer agent questions on the user's behalf.
+
 ## 1.2.1 - 2026-06-17
 
 - Added a Home Folders workspace selector in the new-chat modal, backed by top-level folders in the Mac user's home directory.

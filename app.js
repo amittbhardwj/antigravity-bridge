@@ -1,5 +1,6 @@
 const BRIDGE_AUTH_STORAGE_KEY = 'antigravity_bridge_auth_token';
 const CLI_TRANSCRIPT_STORAGE_KEY = 'antigravity_cli_transcript';
+const FULL_ACCESS_STORAGE_KEY = 'antigravity_bridge_full_access';
 const MAX_CLI_TRANSCRIPT_ENTRIES = 40;
 const originalFetch = window.fetch.bind(window);
 
@@ -69,6 +70,7 @@ let currentWorkspacePath = '';
 let latestSetupStatus = null;
 let deferredInstallPrompt = null;
 let cliTranscriptEntries = loadCliTranscript();
+let fullAccessMode = loadFullAccessMode();
 
 window.addEventListener('beforeinstallprompt', event => {
   event.preventDefault();
@@ -92,6 +94,22 @@ function saveCliTranscript() {
   }
 }
 
+function loadFullAccessMode() {
+  try {
+    return localStorage.getItem(FULL_ACCESS_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function saveFullAccessMode(enabled) {
+  try {
+    localStorage.setItem(FULL_ACCESS_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch (err) {
+    console.warn('Failed to save Full access setting:', err);
+  }
+}
+
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
   navigator.serviceWorker.register('/sw.js').catch(err => {
@@ -107,6 +125,56 @@ function updateNetworkToast(message, forceVisible) {
   const visible = forceVisible !== undefined ? forceVisible : !navigator.onLine;
   text.textContent = message || (navigator.onLine ? 'Back online' : 'Offline');
   toast.classList.toggle('visible', visible);
+}
+
+function showTemporaryToast(message, durationMs = 1800) {
+  updateNetworkToast(message, true);
+  setTimeout(() => updateNetworkToast('', false), durationMs);
+}
+
+function updateFullAccessControls() {
+  const toggle = document.getElementById('full-access-toggle');
+  const state = document.getElementById('full-access-state');
+  const indicator = document.getElementById('full-access-indicator');
+
+  if (toggle) {
+    toggle.classList.toggle('enabled', fullAccessMode);
+    toggle.setAttribute('aria-pressed', fullAccessMode ? 'true' : 'false');
+    toggle.title = fullAccessMode ? 'Disable Full access auto-approval' : 'Auto-approve Antigravity action requests';
+  }
+
+  if (state) {
+    state.textContent = fullAccessMode ? 'On' : 'Off';
+  }
+
+  if (indicator) {
+    indicator.style.display = fullAccessMode && activeViewMode === 'desktop' ? 'inline-flex' : 'none';
+    indicator.setAttribute('aria-pressed', fullAccessMode ? 'true' : 'false');
+    indicator.title = fullAccessMode ? 'Full access is auto-approving action requests' : 'Full access is off';
+  }
+}
+
+function setFullAccessMode(enabled) {
+  const nextValue = !!enabled;
+  if (fullAccessMode === nextValue) {
+    updateFullAccessControls();
+    return;
+  }
+
+  fullAccessMode = nextValue;
+  saveFullAccessMode(fullAccessMode);
+  updateFullAccessControls();
+  showTemporaryToast(fullAccessMode ? 'Full access enabled' : 'Full access disabled');
+
+  if (fullAccessMode && activeCascadeId && activeViewMode === 'desktop') {
+    lastStepsJson = '';
+    updatePollingInterval(400);
+    fetchActiveTrajectory();
+  }
+}
+
+function toggleFullAccessMode() {
+  setFullAccessMode(!fullAccessMode);
 }
 
 window.addEventListener('online', () => {
@@ -920,6 +988,7 @@ function setViewMode(mode) {
   document.querySelectorAll('.mode-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.mode === mode);
   });
+  updateFullAccessControls();
 
   const modelSelect = document.getElementById('model-select');
   const quotaBadge = document.getElementById('quota-badge');
@@ -1267,6 +1336,7 @@ async function installPwaIfAvailable() {
 // Load trajectories once ready
 window.addEventListener('DOMContentLoaded', async () => {
   registerServiceWorker();
+  updateFullAccessControls();
   updateNetworkToast('', !navigator.onLine);
   lastConnectionCheckTime = Date.now();
   lastModelLoadTime = Date.now();
@@ -1867,6 +1937,7 @@ async function sendPrompt() {
 // Track which steps we've already submitted approvals for (to prevent double-click)
 let pendingApprovals = new Set();
 let resolvedApprovals = {}; // stepIndex -> 'approved' | 'rejected'
+let autoApprovedApprovals = new Set();
 
 function getRequestedPermission(step) {
   const requested = step.requestedInteraction;
@@ -2019,6 +2090,22 @@ function getInteractionConfig(step) {
           rejectValue: { allow: false }
         };
       }
+
+      if (toolName === 'ask_question' || toolName === 'ask_user') {
+        title = 'Question for You';
+        icon = 'help_outline';
+        description = args.Question || args.question || args.Prompt || args.prompt || 'Agent has a question';
+
+        return {
+          title: title,
+          icon: icon,
+          description: description,
+          interactionCase: 'approvalInteraction',
+          approveValue: { confirm: true },
+          rejectValue: { confirm: false },
+          autoApprovable: false
+        };
+      }
       
       // Generic tool approval (write_to_file, replace_file_content, etc.)
       title = 'Approve Action';
@@ -2055,7 +2142,8 @@ function getInteractionConfig(step) {
       description: desc,
       interactionCase: 'approvalInteraction',
       approveValue: { confirm: true },
-      rejectValue: { confirm: false }
+      rejectValue: { confirm: false },
+      autoApprovable: false
     };
   }
   
@@ -2084,12 +2172,30 @@ function getInteractionConfig(step) {
   };
 }
 
+function getApprovalKey(stepIndex, step) {
+  const target = getInteractionTarget(step, stepIndex);
+  return target.cascadeId + '-' + target.trajectoryId + '-' + target.stepIndex;
+}
+
+function shouldAutoApproveStep(stepIndex, step, config) {
+  if (!fullAccessMode || activeViewMode !== 'desktop') return false;
+  if (resolvedApprovals[stepIndex]) return false;
+  if (config && config.autoApprovable === false) return false;
+  return !pendingApprovals.has(getApprovalKey(stepIndex, step));
+}
+
+function maybeAutoApproveStep(stepIndex, step, config) {
+  if (!shouldAutoApproveStep(stepIndex, step, config)) return false;
+  submitUserInteraction(stepIndex, true, step, { auto: true });
+  return true;
+}
+
 /**
  * Submits an approval or rejection interaction to the Antigravity backend.
  */
-async function submitUserInteraction(stepIndex, approved, step) {
+async function submitUserInteraction(stepIndex, approved, step, options = {}) {
   const target = getInteractionTarget(step, stepIndex);
-  const approvalKey = target.cascadeId + '-' + target.trajectoryId + '-' + target.stepIndex;
+  const approvalKey = getApprovalKey(stepIndex, step);
   if (pendingApprovals.has(approvalKey)) return; // prevent double-click
   pendingApprovals.add(approvalKey);
   
@@ -2112,6 +2218,11 @@ async function submitUserInteraction(stepIndex, approved, step) {
   
   // Update UI immediately
   resolvedApprovals[stepIndex] = approved ? 'approved' : 'rejected';
+  if (approved && options.auto) {
+    autoApprovedApprovals.add(stepIndex);
+  } else {
+    autoApprovedApprovals.delete(stepIndex);
+  }
   
   // Update the card in-place without waiting for poll
   const card = document.querySelector('[data-approval-step="' + stepIndex + '"]');
@@ -2121,9 +2232,10 @@ async function submitUserInteraction(stepIndex, approved, step) {
     if (label) label.textContent = approved ? 'APPROVED' : 'REJECTED';
     const btns = card.querySelector('.approval-buttons');
     if (btns) {
+      const grantedText = options.auto ? 'Auto-approved by Full access' : 'Permission granted';
       btns.innerHTML = '<span style="font-size: 0.8rem; color: ' + (approved ? 'var(--color-green)' : 'var(--color-red)') + '; display: flex; align-items: center; gap: 0.4rem;">' +
         '<span class="material-symbols-outlined" style="font-size: 1rem;">' + (approved ? 'check_circle' : 'cancel') + '</span>' +
-        '<span>' + (approved ? 'Permission granted' : 'Permission denied') + '</span></span>';
+        '<span>' + (approved ? grantedText : 'Permission denied') + '</span></span>';
     }
   }
   
@@ -2159,7 +2271,9 @@ async function submitUserInteraction(stepIndex, approved, step) {
  */
 function appendApprovalCard(fragment, stepIndex, step) {
   const config = getInteractionConfig(step);
+  const autoApprovedNow = maybeAutoApproveStep(stepIndex, step, config);
   const resolved = resolvedApprovals[stepIndex];
+  const wasAutoApproved = autoApprovedNow || autoApprovedApprovals.has(stepIndex);
   
   const row = document.createElement('div');
   row.className = 'message-row system-tool';
@@ -2211,9 +2325,10 @@ function appendApprovalCard(fragment, stepIndex, step) {
   
   if (resolved) {
     const isApproved = resolved === 'approved';
+    const grantedText = isApproved && wasAutoApproved ? 'Auto-approved by Full access' : 'Permission granted';
     btnsDiv.innerHTML = '<span style="font-size: 0.8rem; color: ' + (isApproved ? 'var(--color-green)' : 'var(--color-red)') + '; display: flex; align-items: center; gap: 0.4rem;">' +
       '<span class="material-symbols-outlined" style="font-size: 1rem;">' + (isApproved ? 'check_circle' : 'cancel') + '</span>' +
-      '<span>' + (isApproved ? 'Permission granted' : 'Permission denied') + '</span></span>';
+      '<span>' + (isApproved ? grantedText : 'Permission denied') + '</span></span>';
   } else {
     const approveBtn = document.createElement('button');
     approveBtn.className = 'approval-btn approval-btn-approve';

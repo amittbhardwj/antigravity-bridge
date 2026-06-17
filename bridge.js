@@ -1573,6 +1573,32 @@ app.get('/', (req, res) => {
       font-size: 1rem;
     }
 
+    .full-access-indicator {
+      border: 1px solid #2a2a2a;
+      border-radius: 999px;
+      background: #151515;
+      color: #e8f0fe;
+      min-height: 36px;
+      padding: 0 0.7rem;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 0.35rem;
+      font-family: var(--font-ui);
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .full-access-indicator:hover {
+      background: #202124;
+    }
+
+    .full-access-indicator .material-symbols-outlined {
+      color: #8ab4f8;
+      font-size: 1rem;
+    }
+
     .mode-btn.active {
       background: rgba(79, 70, 229, 0.18);
       color: #fff;
@@ -2534,6 +2560,15 @@ app.get('/', (req, res) => {
         height: 32px;
         justify-content: center;
         padding: 0;
+      }
+      .full-access-indicator {
+        width: 36px;
+        height: 36px;
+        min-width: 36px;
+        padding: 0;
+      }
+      .full-access-indicator span:last-child {
+        display: none;
       }
       .cli-status-badge {
         display: none;
@@ -3682,6 +3717,31 @@ app.get('/', (req, res) => {
       background: #1b1b1b;
     }
 
+    .full-access-toggle.enabled {
+      background: rgba(138, 180, 248, 0.14);
+      color: #e8f0fe;
+    }
+
+    .full-access-toggle.enabled .material-symbols-outlined {
+      color: #8ab4f8;
+    }
+
+    .full-access-state {
+      margin-left: auto;
+      border-radius: 999px;
+      background: #242424;
+      color: #9aa0a6;
+      padding: 0.12rem 0.48rem;
+      font-size: 0.72rem;
+      font-weight: 600;
+      line-height: 1.3;
+    }
+
+    .full-access-toggle.enabled .full-access-state {
+      background: #8ab4f8;
+      color: #071326;
+    }
+
     .sidebar-scroll {
       padding: 0.4rem 1.2rem 1rem;
     }
@@ -4451,6 +4511,11 @@ app.get('/', (req, res) => {
         <span class="material-symbols-outlined">terminal</span>
         <span>CLI mode</span>
       </button>
+      <button id="full-access-toggle" class="sidebar-action full-access-toggle" onclick="toggleFullAccessMode()" aria-pressed="false" title="Auto-approve Antigravity action requests">
+        <span class="material-symbols-outlined">verified_user</span>
+        <span>Full access</span>
+        <span id="full-access-state" class="full-access-state">Off</span>
+      </button>
       <button class="sidebar-action" onclick="loadConversations()">
         <span class="material-symbols-outlined">search</span>
         <span>Search runs</span>
@@ -4509,6 +4574,10 @@ app.get('/', (req, res) => {
       </div>
       
       <div class="topbar-right">
+        <button id="full-access-indicator" class="full-access-indicator" onclick="toggleFullAccessMode()" aria-pressed="false" title="Full access is off">
+          <span class="material-symbols-outlined">verified_user</span>
+          <span>Full access</span>
+        </button>
         <div class="mode-switch" aria-label="Control mode">
           <button class="mode-btn active" data-mode="desktop" onclick="setViewMode('desktop')" title="Use Antigravity desktop session">
             <span class="material-symbols-outlined">chat</span>

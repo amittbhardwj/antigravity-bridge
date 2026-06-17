@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'antigravity-bridge-v8';
+const CACHE_VERSION = 'antigravity-bridge-v9';
 const APP_SHELL_KEY = '/__app_shell__';
 const STATIC_ASSETS = [
   '/app.js',
