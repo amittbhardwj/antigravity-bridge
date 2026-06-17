@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import {
   buildAgyPromptArgs,
   isAuthorizedRequest,
+  listHomeWorkspaceFolders,
   limitTrajectoryStepsForClient,
   normalizeSendUserCascadeMessageBody,
   parseLanguageServerLogPorts,
@@ -57,6 +61,31 @@ test('builds agy prompt args without shell interpolation', () => {
   assert.equal(args.includes('gemini-test'), true);
   assert.equal(args.includes('--continue'), true);
   assert.equal(args.includes('/tmp/project'), true);
+});
+
+test('lists visible home workspace folders with project-like names first', () => {
+  const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-home-'));
+  try {
+    fs.mkdirSync(path.join(tempHome, 'Downloads'));
+    fs.mkdirSync(path.join(tempHome, 'Projects'));
+    fs.mkdirSync(path.join(tempHome, '.ssh'));
+    fs.mkdirSync(path.join(tempHome, 'Library'));
+    fs.writeFileSync(path.join(tempHome, 'notes.txt'), 'not a folder');
+
+    const workspaces = listHomeWorkspaceFolders(tempHome);
+    assert.deepEqual(workspaces.map(item => item.name), ['Projects', 'Downloads']);
+    assert.deepEqual(workspaces[0], {
+      name: 'Projects',
+      path: path.join(tempHome, 'Projects'),
+      relativePath: '~/Projects'
+    });
+
+    const withHidden = listHomeWorkspaceFolders(tempHome, { includeHidden: true });
+    assert.equal(withHidden.some(item => item.name === '.ssh'), true);
+    assert.equal(withHidden.some(item => item.name === 'Library'), false);
+  } finally {
+    fs.rmSync(tempHome, { recursive: true, force: true });
+  }
 });
 
 test('preserves backend step indexes when trajectory is truncated', () => {

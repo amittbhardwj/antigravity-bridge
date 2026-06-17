@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.1 - 2026-06-17
+
+- Added a Home Folders workspace selector in the new-chat modal, backed by top-level folders in the Mac user's home directory.
+- Added `GET /api/home-workspaces` for mobile clients that need the same home-folder workspace list.
+- Kept registered Antigravity projects available as a separate section below home folders.
+- Updated Antigravity chat avatars to use the official Google Antigravity logo mark.
+
 ## 1.2.0 - 2026-06-17
 
 - Added a first-class mobile model selector in the header for Desktop mode.

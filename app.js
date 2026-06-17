@@ -622,40 +622,76 @@ async function openProjectPicker() {
   modal.classList.add('visible');
   toggleSidebar(false);
   
-  // Load projects
-  const listContainer = document.getElementById('project-list');
-  listContainer.innerHTML = '<div class="spinner"></div>';
+  const homeContainer = document.getElementById('home-workspace-list');
+  const projectContainer = document.getElementById('project-list');
+  if (homeContainer) homeContainer.innerHTML = '<div class="spinner"></div>';
+  if (projectContainer) projectContainer.innerHTML = '<div class="spinner"></div>';
 
+  await Promise.all([
+    loadHomeWorkspaces(),
+    loadRegisteredProjects()
+  ]);
+}
+
+function renderWorkspaceList(container, workspaces, emptyMessage, iconName) {
+  if (!container) return;
+  container.innerHTML = '';
+
+  if (!workspaces.length) {
+    container.innerHTML = '<div class="project-empty">' + escapeHtml(emptyMessage) + '</div>';
+    return;
+  }
+
+  workspaces.forEach(workspace => {
+    const item = document.createElement('div');
+    item.className = 'project-item';
+    item.onclick = () => startNewChat(workspace.path);
+    item.innerHTML =
+      '<span class="material-symbols-outlined">' + escapeHtml(iconName) + '</span>' +
+      '<div class="project-item-details">' +
+        '<div class="project-item-name">' + escapeHtml(workspace.name) + '</div>' +
+        '<div class="project-item-path">' + escapeHtml(workspace.relativePath || workspace.path) + '</div>' +
+      '</div>';
+    container.appendChild(item);
+  });
+}
+
+async function loadHomeWorkspaces() {
+  const listContainer = document.getElementById('home-workspace-list');
+  try {
+    const res = await fetch('/api/home-workspaces');
+    if (!res.ok) throw new Error('Failed to load home folders');
+    const data = await res.json();
+    renderWorkspaceList(listContainer, data.workspaces || [], 'No home folders found.', 'folder');
+  } catch (err) {
+    console.error('Failed to load home folders:', err);
+    if (listContainer) {
+      listContainer.innerHTML = '<div class="project-empty error">Error loading home folders: ' + escapeHtml(err.message) + '</div>';
+    }
+  }
+}
+
+async function loadRegisteredProjects() {
+  const listContainer = document.getElementById('project-list');
   try {
     const res = await fetch('/api/projects');
     if (!res.ok) throw new Error('Failed to load projects');
     const data = await res.json();
     const projects = data.projects || {};
-    const paths = Object.keys(projects);
+    const workspaces = Object.keys(projects)
+      .sort((a, b) => String(projects[a] || a).localeCompare(String(projects[b] || b), undefined, { sensitivity: 'base' }))
+      .map(projectPath => ({
+        name: projects[projectPath] || projectPath.split('/').pop() || projectPath,
+        path: projectPath,
+        relativePath: projectPath
+      }));
 
-    listContainer.innerHTML = '';
-
-    if (paths.length === 0) {
-      listContainer.innerHTML = '<div style="text-align: center; color: var(--text-muted); padding: 1rem; font-size: 0.85rem;">No registered projects found.</div>';
-      return;
-    }
-
-    paths.forEach(projectPath => {
-      const projectName = projects[projectPath];
-      const item = document.createElement('div');
-      item.className = 'project-item';
-      item.onclick = () => startNewChat(projectPath);
-      item.innerHTML = 
-        '<span class="material-symbols-outlined">folder_open</span>' +
-        '<div class="project-item-details">' +
-          '<div class="project-item-name">' + escapeHtml(projectName) + '</div>' +
-          '<div class="project-item-path">' + escapeHtml(projectPath) + '</div>' +
-        '</div>';
-      listContainer.appendChild(item);
-    });
+    renderWorkspaceList(listContainer, workspaces, 'No registered projects found.', 'folder_open');
   } catch (err) {
     console.error('Failed to load projects:', err);
-    listContainer.innerHTML = '<div style="text-align: center; color: var(--color-red); padding: 1rem; font-size: 0.85rem;">Error loading projects: ' + err.message + '</div>';
+    if (listContainer) {
+      listContainer.innerHTML = '<div class="project-empty error">Error loading projects: ' + escapeHtml(err.message) + '</div>';
+    }
   }
 }
 
@@ -992,7 +1028,7 @@ function appendCliOutputRow(entry, targetFragment) {
   const avatarCol = document.createElement('div');
   avatarCol.className = 'message-avatar-col';
   const avatar = document.createElement('div');
-  avatar.className = 'avatar agent';
+  avatar.className = 'avatar agent cli-avatar';
   avatar.innerHTML = '<span class="material-symbols-outlined" style="font-size: 1rem;">terminal</span>';
   avatarCol.appendChild(avatar);
   row.appendChild(avatarCol);
@@ -1610,13 +1646,7 @@ function appendMessageRow(fragment, type, sender, content, thinking, images) {
   if (type === 'user') {
     avatar.textContent = 'U';
   } else if (type === 'agent') {
-    avatar.innerHTML = `
-      <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="width: 16px; height: 16px;">
-        <path d="M12 2L2 7L12 12L22 7L12 2Z" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M2 17L12 22L22 17" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M2 12L12 17L22 12" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-    `;
+    avatar.innerHTML = '<img class="avatar-logo" src="/assets/antigravity-logo.png" alt="" aria-hidden="true">';
   } else if (type === 'system') {
     avatar.innerHTML = '<span class="material-symbols-outlined" style="font-size: 1rem;">settings</span>';
   } else {

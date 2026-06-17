@@ -190,6 +190,56 @@ function getPublicHost(bindHost, tailscaleIp) {
   return bindHost;
 }
 
+const HOME_WORKSPACE_EXCLUDES = new Set([
+  'Library'
+]);
+
+function isProjectLikeFolder(name) {
+  return /workspace|workspaces|project|projects|code|dev|developer|repo|repos|src/i.test(name);
+}
+
+function isDirectoryLike(homeDir, dirent) {
+  if (dirent.isDirectory()) return true;
+  if (!dirent.isSymbolicLink()) return false;
+  try {
+    return fs.statSync(path.join(homeDir, dirent.name)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function listHomeWorkspaceFolders(homeDir = os.homedir(), options = {}) {
+  const includeHidden = options.includeHidden === true;
+  const limit = Number.isFinite(options.limit) ? options.limit : 80;
+  let entries = [];
+
+  try {
+    entries = fs.readdirSync(homeDir, { withFileTypes: true });
+  } catch (err) {
+    throw new Error(`Failed to read home directory: ${err.message}`);
+  }
+
+  return entries
+    .filter(dirent => isDirectoryLike(homeDir, dirent))
+    .filter(dirent => includeHidden || !dirent.name.startsWith('.'))
+    .filter(dirent => !HOME_WORKSPACE_EXCLUDES.has(dirent.name))
+    .map(dirent => {
+      const workspacePath = path.join(homeDir, dirent.name);
+      return {
+        name: dirent.name,
+        path: workspacePath,
+        relativePath: `~/${dirent.name}`,
+        priority: isProjectLikeFolder(dirent.name) ? 0 : 1
+      };
+    })
+    .sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    })
+    .slice(0, Math.max(1, limit))
+    .map(({ priority, ...workspace }) => workspace);
+}
+
 function isAuthorizedRequest(req, token = AUTH_TOKEN) {
   if (!token) return true;
 
@@ -217,7 +267,8 @@ function requireBridgeAuth(req, res, next) {
     '/app.js',
     '/sw.js',
     '/manifest.webmanifest',
-    '/assets/icon.svg'
+    '/assets/icon.svg',
+    '/assets/antigravity-logo.png'
   ]);
   if (publicAssetPaths.has(req.path)) {
     return next();
@@ -443,6 +494,20 @@ app.get('/api/projects', (req, res) => {
   } catch (err) {
     console.error('Failed to load projects.json:', err.message);
     res.status(500).json({ error: 'Failed to load projects' });
+  }
+});
+
+app.get('/api/home-workspaces', (req, res) => {
+  try {
+    const includeHidden = req.query?.includeHidden === '1' || req.query?.includeHidden === 'true';
+    const limit = req.query?.limit ? Number(req.query.limit) : 80;
+    res.json({
+      homeDir: os.homedir(),
+      workspaces: listHomeWorkspaceFolders(os.homedir(), { includeHidden, limit })
+    });
+  } catch (err) {
+    console.error('Failed to load home workspaces:', err.message);
+    res.status(500).json({ error: 'Failed to load home workspaces' });
   }
 });
 
@@ -855,6 +920,12 @@ app.get('/assets/icon.svg', (req, res) => {
   res.sendFile(path.join(process.cwd(), 'assets/icon.svg'));
 });
 
+app.get('/assets/antigravity-logo.png', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.type('image/png');
+  res.sendFile(path.join(process.cwd(), 'assets/antigravity-logo.png'));
+});
+
 // Interactive Dashboard UI (Pixel-Perfect Antigravity App Replica)
 app.get('/', (req, res) => {
   const creds = getAntigravityCredentials();
@@ -1123,6 +1194,18 @@ app.get('/', (req, res) => {
       display: flex;
       flex-direction: column;
       gap: 0.35rem;
+    }
+
+    .project-empty {
+      text-align: center;
+      color: var(--text-muted);
+      padding: 0.9rem 0.75rem;
+      font-size: 0.85rem;
+      line-height: 1.4;
+    }
+
+    .project-empty.error {
+      color: var(--color-red);
     }
 
     .project-item {
@@ -1715,6 +1798,18 @@ app.get('/', (req, res) => {
       background: linear-gradient(135deg, var(--color-indigo) 0%, #7c3aed 100%);
       color: #fff;
       font-size: 1.1rem;
+    }
+
+    .avatar-logo {
+      width: 25px;
+      height: 25px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .avatar.cli-avatar {
+      background: linear-gradient(135deg, var(--color-indigo) 0%, #7c3aed 100%);
+      color: #fff;
     }
 
     .avatar.tool {
@@ -3959,8 +4054,19 @@ app.get('/', (req, res) => {
     }
 
     .avatar.agent {
-      background: linear-gradient(135deg, #8ab4f8, #78d9ec, #c58af9);
+      background: transparent;
+      border-color: transparent;
       box-shadow: none;
+    }
+
+    .avatar.agent .avatar-logo {
+      filter: drop-shadow(0 2px 8px rgba(26, 115, 232, 0.26));
+    }
+
+    .avatar.cli-avatar {
+      background: #151515;
+      color: #c4c7c5;
+      border-color: #2a2a2a;
     }
 
     .avatar.tool,
@@ -4120,6 +4226,12 @@ app.get('/', (req, res) => {
       border-color: #2a2a2a;
       border-radius: 28px;
       box-shadow: 0 28px 80px rgba(0, 0, 0, 0.58);
+    }
+
+    .modal-header,
+    .modal-body,
+    .modal-footer {
+      background: #1f1f1f;
     }
 
     .modal-header,
@@ -4488,7 +4600,12 @@ app.get('/', (req, res) => {
           </div>
         </button>
         <hr class="project-divider">
-        <div class="modal-section-label">Open Project</div>
+        <div class="modal-section-label">Home Folders</div>
+        <div class="project-list" id="home-workspace-list">
+          <div class="spinner"></div>
+        </div>
+        <hr class="project-divider">
+        <div class="modal-section-label">Registered Projects</div>
         <div class="project-list" id="project-list">
           <div class="spinner"></div>
         </div>
@@ -4569,6 +4686,7 @@ export {
   getAntigravityCredentials,
   getCliStatus,
   isAuthorizedRequest,
+  listHomeWorkspaceFolders,
   limitTrajectoryStepsForClient,
   normalizeSendUserCascadeMessageBody,
   normalizeCliWorkingDirectory,

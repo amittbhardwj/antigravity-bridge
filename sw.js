@@ -1,9 +1,10 @@
-const CACHE_VERSION = 'antigravity-bridge-v6';
+const CACHE_VERSION = 'antigravity-bridge-v8';
 const APP_SHELL_KEY = '/__app_shell__';
 const STATIC_ASSETS = [
   '/app.js',
   '/manifest.webmanifest',
-  '/assets/icon.svg'
+  '/assets/icon.svg',
+  '/assets/antigravity-logo.png'
 ];
 
 self.addEventListener('install', event => {

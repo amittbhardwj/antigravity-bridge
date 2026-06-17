@@ -2,7 +2,7 @@
 
 A lightweight mobile web bridge for controlling Antigravity from another device on your private Tailscale network.
 
-Current version: **1.2.0**
+Current version: **1.2.1**
 
 It supports two control paths:
 
@@ -60,6 +60,8 @@ The built-in web app is the primary mobile client. It uses a dark Gemini-inspire
 - **CLI:** send prompts to `agy -p`, optionally with a model and `--continue`.
 
 Desktop mode shows an Antigravity model selector in the header. When Antigravity returns quota metadata for the selected model, the adjacent usage pill shows the remaining percentage and reset details in its tooltip.
+
+New chat setup includes a workspace selector with visible top-level folders from your home directory, followed by registered Antigravity projects.
 
 CLI output streams into a transcript with timestamps, status labels, copy buttons, and recent history saved in the browser.
 
@@ -136,6 +138,11 @@ For mobile performance, long trajectories are truncated to the latest steps. Eac
 
 - **Route:** `GET /api/setup/status`
 - **Response:** bridge URL, login URL, Tailscale status, Antigravity desktop status, CLI status, LaunchAgent status, and PWA asset paths.
+
+### Home Workspaces
+
+- **Route:** `GET /api/home-workspaces`
+- **Response:** visible top-level folders in the Mac user's home directory, sorted with project-like folders first. Hidden folders can be included with `?includeHidden=1`.
 
 ### Login QR
 
