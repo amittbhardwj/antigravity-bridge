@@ -2,7 +2,7 @@
 
 A lightweight mobile web bridge for controlling Antigravity from another device on your private Tailscale network.
 
-Current version: **1.1.2**
+Current version: **1.2.0**
 
 It supports two control paths:
 
@@ -54,10 +54,12 @@ It supports two control paths:
 
 ## Mobile Web App
 
-The built-in web app is the primary mobile client. It has a top-bar mode switch:
+The built-in web app is the primary mobile client. It uses a dark Gemini-inspired shell with a left drawer, rounded prompt composer, and compact top controls.
 
 - **Desktop:** chat against active Antigravity desktop cascades.
 - **CLI:** send prompts to `agy -p`, optionally with a model and `--continue`.
+
+Desktop mode shows an Antigravity model selector in the header. When Antigravity returns quota metadata for the selected model, the adjacent usage pill shows the remaining percentage and reset details in its tooltip.
 
 CLI output streams into a transcript with timestamps, status labels, copy buttons, and recent history saved in the browser.
 

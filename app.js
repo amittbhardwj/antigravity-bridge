@@ -248,7 +248,8 @@ async function loadModels() {
         availableModels[id] = info;
         const option = document.createElement('option');
         option.value = id;
-        option.textContent = info.displayName;
+        option.textContent = compactModelDisplayName(info.displayName);
+        option.title = info.displayName;
         selectEl.appendChild(option);
       }
     });
@@ -274,8 +275,20 @@ async function loadModels() {
     updateQuotaDisplay();
   } catch (err) {
     console.debug('Models unavailable:', err.message);
+    availableModels = {};
+    defaultModelId = '';
     selectEl.innerHTML = '<option value="">Error loading models</option>';
+    updateQuotaDisplay();
   }
+}
+
+function compactModelDisplayName(displayName) {
+  const name = String(displayName || '').trim();
+  const tierMatch = name.match(/\s+\((low|medium|high)\)$/i);
+  if (!tierMatch) return name;
+
+  const baseName = name.replace(/\s+\((low|medium|high)\)$/i, '');
+  return `${baseName} ${tierMatch[1].slice(0, 1).toUpperCase()}`;
 }
 
 function updateQuotaDisplay() {
@@ -292,14 +305,15 @@ function updateQuotaDisplay() {
   
   const selectedModelId = selectEl.value;
   const modelInfo = availableModels[selectedModelId];
+  dotEl.className = 'quota-dot';
   
   if (modelInfo && modelInfo.quotaInfo) {
-    const fraction = modelInfo.quotaInfo.remainingFraction !== undefined ? modelInfo.quotaInfo.remainingFraction : 1.0;
+    const rawFraction = modelInfo.quotaInfo.remainingFraction !== undefined ? modelInfo.quotaInfo.remainingFraction : 1.0;
+    const fraction = Math.max(0, Math.min(1, Number(rawFraction)));
     const percentLeft = Math.round(fraction * 100);
     
     textEl.textContent = `${percentLeft}% left`;
     
-    dotEl.className = 'quota-dot';
     if (fraction <= 0.2) {
       dotEl.classList.add('danger');
     } else if (fraction <= 0.5) {
@@ -315,12 +329,20 @@ function updateQuotaDisplay() {
         badgeEl.title = `Resets: ${modelInfo.quotaInfo.resetTime}`;
       }
     } else {
-      badgeEl.title = '';
+      badgeEl.title = `${modelInfo.displayName || selectedModelId}: ${percentLeft}% usage left`;
     }
     
     badgeEl.style.display = 'inline-flex';
+  } else if (selectedModelId) {
+    textEl.textContent = 'Usage --';
+    dotEl.classList.add('muted');
+    badgeEl.title = 'Antigravity did not return quota details for this model.';
+    badgeEl.style.display = 'inline-flex';
   } else {
-    badgeEl.style.display = 'none';
+    textEl.textContent = 'Usage --';
+    dotEl.classList.add('muted');
+    badgeEl.title = 'Model data is not loaded yet.';
+    badgeEl.style.display = 'inline-flex';
   }
 }
 
@@ -867,8 +889,9 @@ function setViewMode(mode) {
   const quotaBadge = document.getElementById('quota-badge');
   const cliOptions = document.getElementById('cli-options');
   if (modelSelect) modelSelect.style.display = mode === 'desktop' ? '' : 'none';
-  if (quotaBadge) quotaBadge.style.display = mode === 'desktop' && quotaBadge.textContent ? 'inline-flex' : 'none';
+  if (quotaBadge) quotaBadge.style.display = mode === 'desktop' ? 'inline-flex' : 'none';
   if (cliOptions) cliOptions.style.display = mode === 'cli' ? 'flex' : 'none';
+  updateQuotaDisplay();
 
   if (mode === 'cli') {
     if (pollInterval) {
@@ -894,8 +917,8 @@ function setViewMode(mode) {
     if (chatContainer) {
       chatContainer.innerHTML = '<div class="chat-placeholder" id="chat-placeholder">' +
         '<span class="material-symbols-outlined chat-placeholder-icon">auto_awesome</span>' +
-        '<h3>Hi, Amitt</h3>' +
-        '<p>How can I help with your Mac today?</p>' +
+        "<h3>What's the vibe, Amitt?</h3>" +
+        '<p>Ask Antigravity from your phone.</p>' +
         '<button class="placeholder-new-chat" onclick="openProjectPicker()">' +
           '<span class="material-symbols-outlined" style="font-size: 1.1rem;">add_circle</span>' +
           '<span>New Chat</span>' +
@@ -1342,6 +1365,7 @@ async function fetchActiveTrajectory() {
       if (selectEl && !selectedModels[activeCascadeId]) {
         selectedModels[activeCascadeId] = activeModelName;
         selectEl.value = activeModelName;
+        updateQuotaDisplay();
       }
     }
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0 - 2026-06-17
+
+- Added a first-class mobile model selector in the header for Desktop mode.
+- Added a usage-left indicator that reads Antigravity model quota metadata and exposes reset details in the tooltip.
+- Reworked the mobile shell, drawer, empty state, messages, and composer toward a dark Gemini-style interface.
+
 ## 1.1.2 - 2026-06-17
 
 - Fixed Desktop mode image byte forwarding by using the Connect JSON `inlineData` field for media attachments.

@@ -2405,12 +2405,6 @@ app.get('/', (req, res) => {
       .mac-badge {
         display: none;
       }
-      .quota-badge {
-        display: none !important;
-      }
-      .model-select {
-        display: none !important;
-      }
       .topbar {
         height: 56px;
         padding: 0 0.65rem;
@@ -3474,6 +3468,833 @@ app.get('/', (req, res) => {
         padding: 0.75rem 1rem;
       }
     }
+
+    /* ===== Dark Gemini-style mobile shell ===== */
+    :root {
+      --bg-primary: #000000;
+      --bg-chat-canvas: #000000;
+      --bg-sidebar: #000000;
+      --bg-card: #1f1f1f;
+      --border-color: #2a2a2a;
+      --text-primary: #f1f3f4;
+      --text-muted: #9aa0a6;
+      --color-indigo: #1a73e8;
+      --color-indigo-light: #8ab4f8;
+      --color-green: #81c995;
+      --color-amber: #fdd663;
+      --color-red: #f28b82;
+      --gemini-blue: #8ab4f8;
+      --gemini-cyan: #78d9ec;
+      --gemini-violet: #c58af9;
+      --surface-raised: #1f1f1f;
+      --surface-hover: #2b2b2b;
+      --soft-shadow: 0 10px 34px rgba(0, 0, 0, 0.42);
+      --ring-shadow: 0 0 0 2px rgba(138, 180, 248, 0.28);
+    }
+
+    body {
+      background: #000000;
+      color: var(--text-primary);
+    }
+
+    .main-container {
+      background: linear-gradient(180deg, #000000 0%, #000000 70%, #07133a 100%);
+    }
+
+    .sidebar {
+      width: 320px;
+      background: #000000;
+      border-right: 1px solid #171717;
+      box-shadow: none;
+    }
+
+    .sidebar-header {
+      padding: 1.25rem 1.5rem 0.8rem;
+      border-bottom: none;
+    }
+
+    .sidebar-title {
+      color: #f1f3f4;
+      font-size: 1.4rem;
+      font-weight: 500;
+      gap: 0;
+    }
+
+    .brand-logo {
+      display: none;
+    }
+
+    .badge-status {
+      margin-top: 0.45rem;
+      background: #151515;
+      border-color: #2a2a2a;
+      color: #c4c7c5;
+      box-shadow: none;
+    }
+
+    .btn-new-chat {
+      min-height: 48px;
+      border: none;
+      border-radius: 999px;
+      background: #1b1b1b;
+      color: #f1f3f4;
+      box-shadow: none;
+      font-size: 1rem;
+      font-weight: 400;
+      padding: 0.78rem 1rem;
+    }
+
+    .btn-new-chat:hover {
+      background: #2a2a2a;
+      border-color: transparent;
+      color: #ffffff;
+      transform: none;
+      box-shadow: none;
+    }
+
+    .btn-new-chat .material-symbols-outlined,
+    .sidebar-action .material-symbols-outlined {
+      color: #f1f3f4;
+      font-size: 1.45rem;
+    }
+
+    .sidebar-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 0.15rem;
+      padding: 0.15rem 1.2rem 0.7rem;
+    }
+
+    .sidebar-action {
+      width: 100%;
+      min-height: 44px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: #f1f3f4;
+      display: flex;
+      align-items: center;
+      gap: 1.05rem;
+      padding: 0 0.65rem;
+      font-family: var(--font-ui);
+      font-size: 1rem;
+      font-weight: 400;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .sidebar-action:hover {
+      background: #1b1b1b;
+    }
+
+    .sidebar-scroll {
+      padding: 0.4rem 1.2rem 1rem;
+    }
+
+    .section-label {
+      color: #9aa0a6;
+      text-transform: none;
+      letter-spacing: 0;
+      font-size: 0.98rem;
+      font-weight: 400;
+      margin: 0.9rem 0.35rem 0.65rem;
+    }
+
+    .btn-refresh {
+      color: #c4c7c5;
+      width: 32px;
+      height: 32px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 999px;
+    }
+
+    .btn-refresh:hover {
+      background: #1f1f1f;
+    }
+
+    .convo-item {
+      border-left: none;
+      border-radius: 999px;
+      color: #e3e3e3;
+      padding: 0.68rem 0.65rem;
+      margin-bottom: 0.08rem;
+    }
+
+    .convo-item:hover,
+    .convo-item.selected {
+      background: #1b1b1b;
+      color: #ffffff;
+      border-left-color: transparent;
+      border-radius: 999px;
+      font-weight: 400;
+    }
+
+    .convo-icon,
+    .convo-item.selected .convo-icon {
+      color: #c4c7c5;
+    }
+
+    .convo-name {
+      font-size: 0.98rem;
+    }
+
+    .convo-meta {
+      display: none;
+    }
+
+    .sidebar-footer {
+      display: flex;
+      align-items: center;
+      gap: 0.8rem;
+      padding: 0.85rem 1.45rem calc(0.85rem + env(safe-area-inset-bottom));
+      border-top: 1px solid #171717;
+    }
+
+    .profile-avatar {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #1a73e8, #78d9ec, #c58af9);
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      border: 2px solid #1f1f1f;
+      flex: 0 0 auto;
+    }
+
+    .profile-copy {
+      min-width: 0;
+      flex: 1;
+      color: #f1f3f4;
+      font-size: 0.94rem;
+      line-height: 1.25;
+    }
+
+    .profile-copy span {
+      display: block;
+      color: #9aa0a6;
+      font-size: 0.82rem;
+      margin-top: 0.1rem;
+    }
+
+    .profile-settings {
+      border: 0;
+      background: transparent;
+      color: #c4c7c5;
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .profile-settings:hover {
+      background: #1f1f1f;
+      color: #ffffff;
+    }
+
+    .topbar {
+      height: 72px;
+      background: #000000;
+      border-bottom: none;
+      backdrop-filter: none;
+      padding: 0 1.45rem;
+    }
+
+    .topbar-left {
+      gap: 0.7rem;
+      flex: 1 1 auto;
+    }
+
+    .menu-btn {
+      color: #f1f3f4;
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      display: flex;
+    }
+
+    .menu-btn:hover {
+      background: #1f1f1f;
+    }
+
+    .model-picker-shell {
+      min-width: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.55rem;
+      flex-wrap: wrap;
+    }
+
+    .model-select {
+      max-width: min(260px, 42vw);
+      min-width: 0;
+      border: 0;
+      border-radius: 0;
+      background-color: transparent;
+      color: #f1f3f4;
+      box-shadow: none;
+      font-size: 1.12rem;
+      font-weight: 400;
+      padding: 0.25rem 1.35rem 0.25rem 0;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23c4c7c5'%3E%3Cpath d='M7 10l5 5 5-5z'/%3E%3C/svg%3E");
+      background-position: right 0.05rem center;
+    }
+
+    .model-select:hover,
+    .model-select:focus {
+      background-color: transparent;
+      border-color: transparent;
+      color: #ffffff;
+      box-shadow: none;
+    }
+
+    .quota-badge {
+      min-height: 28px;
+      border-radius: 999px;
+      background: #151515;
+      border-color: #2a2a2a;
+      color: #c4c7c5;
+      box-shadow: none;
+      font-size: 0.75rem;
+      font-weight: 500;
+      padding: 0.35rem 0.62rem;
+      gap: 0.38rem;
+    }
+
+    .quota-dot {
+      width: 7px;
+      height: 7px;
+      background-color: #81c995;
+      box-shadow: 0 0 8px rgba(129, 201, 149, 0.8);
+    }
+
+    .quota-dot.warning {
+      background-color: #fdd663;
+      box-shadow: 0 0 8px rgba(253, 214, 99, 0.8);
+    }
+
+    .quota-dot.danger {
+      background-color: #f28b82;
+      box-shadow: 0 0 8px rgba(242, 139, 130, 0.8);
+    }
+
+    .quota-dot.muted {
+      background-color: #80868b;
+      box-shadow: none;
+    }
+
+    .topbar-title {
+      display: none;
+    }
+
+    .topbar-right {
+      gap: 0.45rem;
+    }
+
+    .mode-switch {
+      background: #151515;
+      border-color: #2a2a2a;
+      border-radius: 999px;
+      padding: 3px;
+      box-shadow: none;
+    }
+
+    .mode-btn {
+      color: #9aa0a6;
+      border-radius: 999px;
+      padding: 0.42rem 0.72rem;
+      font-weight: 500;
+    }
+
+    .mode-btn.active {
+      background: #2b2b2b;
+      color: #f1f3f4;
+      box-shadow: none;
+    }
+
+    .cli-status-badge,
+    .mac-badge {
+      display: none;
+    }
+
+    .setup-btn,
+    .topbar-new-chat {
+      width: 42px;
+      height: 42px;
+      min-width: 42px;
+      border-radius: 50%;
+      background: transparent;
+      border: 0;
+      color: #f1f3f4;
+      box-shadow: none;
+      padding: 0;
+      justify-content: center;
+    }
+
+    .setup-btn span:last-child {
+      display: none;
+    }
+
+    .setup-btn:hover,
+    .topbar-new-chat:hover,
+    .topbar-new-chat:active {
+      background: #1f1f1f;
+      color: #ffffff;
+      transform: none;
+      box-shadow: none;
+    }
+
+    .topbar-new-chat {
+      display: inline-flex;
+    }
+
+    .connection-banner {
+      background: #210f0d;
+      border-bottom: 1px solid #5f2620;
+      color: #f28b82;
+    }
+
+    .connection-banner-btn {
+      background: #f28b82;
+      color: #202124;
+      border-radius: 999px;
+    }
+
+    .chat-container {
+      background: transparent;
+      padding: 0 0.6rem;
+    }
+
+    .chat-placeholder {
+      max-width: 720px;
+      gap: 0.55rem;
+      padding: 4rem 1.5rem 1.5rem;
+    }
+
+    .chat-placeholder-icon {
+      font-size: 3rem !important;
+      padding: 0;
+      background: linear-gradient(135deg, #8ab4f8 0%, #78d9ec 38%, #c58af9 72%, #f28b82 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      box-shadow: none;
+    }
+
+    .chat-placeholder h3 {
+      color: #e8eaed;
+      background: none;
+      -webkit-background-clip: initial;
+      background-clip: initial;
+      font-size: clamp(2rem, 6vw, 3.4rem);
+      line-height: 1.12;
+      font-weight: 400;
+      letter-spacing: 0;
+      margin-top: 0.15rem;
+    }
+
+    .chat-placeholder p {
+      display: none;
+    }
+
+    .placeholder-new-chat {
+      margin-top: 0.4rem;
+      background: #1b1b1b;
+      color: #f1f3f4;
+      border: 1px solid #2a2a2a;
+      box-shadow: none;
+      border-radius: 999px;
+    }
+
+    .placeholder-new-chat:hover,
+    .placeholder-new-chat:active {
+      background: #2a2a2a;
+      color: #ffffff;
+      box-shadow: none;
+      transform: none;
+    }
+
+    .message-row {
+      max-width: 860px;
+      width: calc(100% - 1rem);
+      margin: 0.45rem auto 0;
+      padding: 0.65rem 0;
+      border-bottom: none;
+      background: transparent;
+    }
+
+    .message-row.user {
+      background: transparent;
+      justify-content: flex-end;
+    }
+
+    .message-row.user .message-bubble {
+      background: #1f1f1f;
+      color: #f1f3f4;
+      border-radius: 24px 24px 8px 24px;
+      padding: 0.82rem 1rem;
+    }
+
+    .message-row.agent .message-bubble,
+    .message-row.system .message-bubble,
+    .message-bubble {
+      color: #e3e3e3;
+    }
+
+    .message-sender-name {
+      color: #c4c7c5;
+      font-weight: 500;
+    }
+
+    .avatar.user {
+      background: #1f1f1f;
+      color: #e8eaed;
+      border-color: #2a2a2a;
+    }
+
+    .avatar.agent {
+      background: linear-gradient(135deg, #8ab4f8, #78d9ec, #c58af9);
+      box-shadow: none;
+    }
+
+    .avatar.tool,
+    .avatar.system {
+      background: #151515;
+      color: #c4c7c5;
+      border-color: #2a2a2a;
+    }
+
+    .tool-accordion,
+    .thinking-details,
+    .cli-output,
+    .approval-card {
+      background: #151515;
+      border-color: #2a2a2a;
+      color: #e3e3e3;
+      box-shadow: none;
+    }
+
+    .tool-accordion summary:hover {
+      background: #1f1f1f;
+    }
+
+    .tool-accordion-title,
+    .message-bubble h1,
+    .message-bubble h2,
+    .message-bubble h3,
+    .approval-title,
+    .project-item-name {
+      color: #f1f3f4;
+    }
+
+    .tool-accordion-body,
+    .message-bubble pre,
+    .thinking-content {
+      background: #0b0b0b !important;
+      border-color: #2a2a2a;
+      color: #d7dadd;
+    }
+
+    .message-bubble code {
+      background: #1f1f1f;
+      color: #f1f3f4;
+    }
+
+    .message-bubble th {
+      background-color: #1f1f1f;
+      color: #f1f3f4;
+    }
+
+    .message-bubble th,
+    .message-bubble td {
+      border-color: #2a2a2a;
+    }
+
+    .message-row.error .message-bubble {
+      background: #210f0d;
+      color: #f28b82;
+    }
+
+    .footer {
+      background: linear-gradient(180deg, rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.88) 24%, #06133a 100%);
+      border-top: none;
+      padding: 0.9rem 1.5rem;
+      padding-bottom: max(1rem, env(safe-area-inset-bottom));
+    }
+
+    .input-wrapper {
+      max-width: 860px;
+      min-height: 60px;
+      border-radius: 999px;
+      background: #1f1f1f;
+      border: 1px solid #2a2a2a;
+      padding: 0.38rem 0.45rem;
+      gap: 0.45rem;
+      box-shadow: none;
+    }
+
+    .chat-input {
+      color: #f1f3f4;
+      font-size: 1rem;
+    }
+
+    .chat-input::placeholder {
+      color: #9aa0a6;
+    }
+
+    .attach-btn {
+      color: #f1f3f4;
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      border-radius: 50%;
+    }
+
+    .attach-btn:hover:not(:disabled) {
+      color: #ffffff;
+      background: #2b2b2b;
+    }
+
+    .send-btn {
+      width: 46px;
+      height: 46px;
+      background: #123c9c;
+      color: #ffffff;
+      box-shadow: none;
+    }
+
+    .send-btn:hover:not(:disabled) {
+      background: #185abc;
+    }
+
+    .send-btn:disabled {
+      background: #2a2a2a;
+      color: #80868b;
+      box-shadow: none;
+    }
+
+    .image-preview-card,
+    .message-image {
+      border-color: #2a2a2a;
+      border-radius: 14px;
+    }
+
+    .cli-options {
+      max-width: 860px;
+      width: fit-content;
+      background: #151515;
+      border: 1px solid #2a2a2a;
+      color: #c4c7c5;
+      border-radius: 999px;
+      box-shadow: none;
+    }
+
+    .cli-model-input {
+      background: #1f1f1f;
+      border-color: #2a2a2a;
+      color: #f1f3f4;
+      border-radius: 999px;
+      font-family: var(--font-ui);
+    }
+
+    .cli-stop-btn {
+      color: #f28b82;
+      background: #210f0d;
+      border-color: #5f2620;
+      border-radius: 999px;
+    }
+
+    .modal-overlay {
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(8px);
+    }
+
+    .modal-card {
+      background: #1f1f1f;
+      border-color: #2a2a2a;
+      border-radius: 28px;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.58);
+    }
+
+    .modal-header,
+    .modal-footer {
+      border-color: #2a2a2a;
+    }
+
+    .modal-header h2,
+    .modal-close:hover,
+    .modal-btn-secondary:hover,
+    .setup-status-value {
+      color: #f1f3f4;
+    }
+
+    .modal-close,
+    .modal-btn-secondary,
+    .project-item,
+    .btn-blank-chat {
+      color: #c4c7c5;
+    }
+
+    .modal-close:hover,
+    .modal-btn-secondary:hover,
+    .project-item:hover,
+    .btn-blank-chat:hover {
+      background: #2a2a2a;
+      border-color: #333333;
+    }
+
+    .setup-url,
+    .approval-desc,
+    .setup-status-item {
+      background: #151515;
+      border-color: #2a2a2a;
+      color: #e3e3e3;
+    }
+
+    .setup-status-label,
+    .project-item-path,
+    .modal-section-label {
+      color: #9aa0a6;
+    }
+
+    .setup-status-value.ok {
+      color: #81c995;
+    }
+
+    .setup-status-value.warn {
+      color: #fdd663;
+    }
+
+    .setup-status-value.bad {
+      color: #f28b82;
+    }
+
+    .network-toast {
+      background: #1f1f1f;
+      border-color: #2a2a2a;
+      color: #f1f3f4;
+      box-shadow: var(--soft-shadow);
+    }
+
+    .sidebar-overlay {
+      background: rgba(0, 0, 0, 0.62);
+      backdrop-filter: none;
+    }
+
+    @media (max-width: 768px) {
+      body {
+        background: #000000;
+      }
+
+      .sidebar {
+        width: min(82vw, 330px);
+      }
+
+      .topbar {
+        height: 74px;
+        padding: 0 1rem;
+        background: #000000;
+      }
+
+      .topbar-left {
+        gap: 0.55rem;
+        min-width: 0;
+      }
+
+      .model-picker-shell {
+        flex: 1 1 auto;
+        gap: 0.35rem;
+      }
+
+      .model-select {
+        max-width: min(48vw, 210px);
+        font-size: 1.08rem;
+      }
+
+      .quota-badge {
+        font-size: 0.68rem;
+        padding: 0.28rem 0.48rem;
+      }
+
+      .mode-switch {
+        display: none;
+      }
+
+      .setup-btn,
+      .topbar-new-chat,
+      .menu-btn {
+        width: 42px;
+        height: 42px;
+      }
+
+      .setup-btn {
+        display: none;
+      }
+
+      .chat-container {
+        padding: 0;
+      }
+
+      .chat-placeholder {
+        margin: auto auto 28vh;
+        padding: 1rem 1.2rem;
+      }
+
+      .chat-placeholder h3 {
+        font-size: clamp(1.9rem, 7vw, 2.65rem);
+      }
+
+      .chat-placeholder p,
+      .placeholder-new-chat {
+        display: none;
+      }
+
+      .footer {
+        padding: 0.75rem 1rem max(0.85rem, env(safe-area-inset-bottom));
+      }
+
+      .input-wrapper {
+        min-height: 58px;
+        border-radius: 999px;
+      }
+
+      .attach-btn,
+      .send-btn {
+        width: 44px;
+        height: 44px;
+      }
+
+      .chat-input {
+        font-size: 1rem;
+        padding: 0.4rem 0.35rem;
+      }
+
+      .message-row {
+        width: 100%;
+        padding: 0.7rem 1rem;
+      }
+
+      .message-avatar-col {
+        width: 34px;
+        margin-right: 10px;
+      }
+
+      .avatar {
+        width: 30px;
+        height: 30px;
+      }
+
+      .cli-options {
+        width: 100%;
+        border-radius: 24px;
+      }
+    }
   </style>
 </head>
 <body>
@@ -3494,7 +4315,7 @@ app.get('/', (req, res) => {
             </linearGradient>
           </defs>
         </svg>
-        <span>Antigravity Bridge</span>
+        <span>Antigravity</span>
       </div>
       <div class="badge-status">
         <span class="status-dot ${creds.running ? 'active' : ''}"></span>
@@ -3504,14 +4325,33 @@ app.get('/', (req, res) => {
     
     <div style="padding: 0.75rem;">
       <button class="btn-new-chat" onclick="openProjectPicker()">
-        <span class="material-symbols-outlined">add_circle</span>
+        <span class="material-symbols-outlined">edit</span>
         <span>New Chat</span>
+      </button>
+    </div>
+
+    <div class="sidebar-actions">
+      <button class="sidebar-action" onclick="setViewMode('desktop'); toggleSidebar(false);">
+        <span class="material-symbols-outlined">chat_bubble</span>
+        <span>Desktop session</span>
+      </button>
+      <button class="sidebar-action" onclick="setViewMode('cli'); toggleSidebar(false);">
+        <span class="material-symbols-outlined">terminal</span>
+        <span>CLI mode</span>
+      </button>
+      <button class="sidebar-action" onclick="loadConversations()">
+        <span class="material-symbols-outlined">search</span>
+        <span>Search runs</span>
+      </button>
+      <button class="sidebar-action" onclick="openSetupPanel()">
+        <span class="material-symbols-outlined">qr_code_2</span>
+        <span>Setup</span>
       </button>
     </div>
     
     <div class="sidebar-scroll">
       <div class="section-label">
-        <span>Active Runs</span>
+        <span>Recents</span>
         <button class="btn-refresh" onclick="loadConversations()" title="Refresh conversations">
           <span class="material-symbols-outlined" style="font-size: 1.1rem;">refresh</span>
         </button>
@@ -3519,6 +4359,17 @@ app.get('/', (req, res) => {
       <div class="convo-list" id="convo-list">
         <!-- Dynamic active runs get loaded here -->
       </div>
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="profile-avatar">A</div>
+      <div class="profile-copy">
+        <div>Amitt Bhardwaj</div>
+        <span>${creds.running ? 'Connected' : 'Offline'}</span>
+      </div>
+      <button class="profile-settings" onclick="openSetupPanel()" title="Bridge setup">
+        <span class="material-symbols-outlined">settings</span>
+      </button>
     </div>
   </div>
   
@@ -3531,6 +4382,15 @@ app.get('/', (req, res) => {
         <button class="menu-btn" onclick="toggleSidebar(true)">
           <span class="material-symbols-outlined">menu</span>
         </button>
+        <div class="model-picker-shell">
+          <select id="model-select" class="model-select" onchange="onModelChanged()" aria-label="Select Antigravity model">
+            <option value="">Loading models...</option>
+          </select>
+          <div id="quota-badge" class="quota-badge" style="display: none;" aria-live="polite">
+            <span id="quota-dot" class="quota-dot"></span>
+            <span id="quota-text"></span>
+          </div>
+        </div>
         <div class="topbar-title" id="active-title">
           <span>Antigravity Bridge</span>
         </div>
@@ -3548,13 +4408,6 @@ app.get('/', (req, res) => {
           </button>
         </div>
         <div id="cli-status-badge" class="cli-status-badge">CLI check</div>
-        <div id="quota-badge" class="quota-badge" style="display: none;">
-          <span id="quota-dot" class="quota-dot"></span>
-          <span id="quota-text"></span>
-        </div>
-        <select id="model-select" class="model-select" onchange="onModelChanged()">
-          <option value="">Loading Models...</option>
-        </select>
         <button class="topbar-new-chat" onclick="openProjectPicker()" title="New Chat">
           <span class="material-symbols-outlined" style="font-size: 1.2rem;">add</span>
         </button>
@@ -3581,8 +4434,8 @@ app.get('/', (req, res) => {
     <div class="chat-container" id="chat-container">
       <div class="chat-placeholder" id="chat-placeholder">
         <span class="material-symbols-outlined chat-placeholder-icon">auto_awesome</span>
-        <h3>Hi, Amitt</h3>
-        <p>How can I help with your Mac today?</p>
+        <h3>What's the vibe, Amitt?</h3>
+        <p>Ask Antigravity from your phone.</p>
         <button class="placeholder-new-chat" onclick="openProjectPicker()">
           <span class="material-symbols-outlined" style="font-size: 1.1rem;">add_circle</span>
           <span>New Chat</span>
