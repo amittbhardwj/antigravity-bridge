@@ -2,7 +2,7 @@
 
 A lightweight mobile web bridge for controlling Antigravity from another device on your private Tailscale network.
 
-Current version: **1.1.0**
+Current version: **1.1.2**
 
 It supports two control paths:
 
@@ -65,6 +65,8 @@ CLI output streams into a transcript with timestamps, status labels, copy button
 
 Desktop mode supports one image attachment per message. Use the image button, paste an image into the prompt, or drop an image onto the prompt input. The browser compresses the image to JPEG before sending it to the local Antigravity desktop language server.
 
+Image prompts are sent using Antigravity's native `media` payload format. Older clients that still send the previous `images` field are normalized by the bridge before forwarding.
+
 CLI mode is text-only and disables image attachment controls.
 
 ### Install on Phone
@@ -90,16 +92,16 @@ The bridge preserves the Connect RPC shape for custom clients.
   {
     "cascadeId": "session-unique-uuid-or-id",
     "items": [{ "text": "Hello, Antigravity!" }],
-    "images": [
+    "media": [
       {
-        "base64_data": "/9j/4AAQSkZJRgABAQ...",
-        "mime_type": "image/jpeg"
+        "mimeType": "image/jpeg",
+        "inlineData": "/9j/4AAQSkZJRgABAQ..."
       }
     ]
   }
   ```
 
-`images` is optional and currently used by Desktop mode only.
+`media` is optional and currently used by Desktop mode only. The bridge still accepts legacy `images` payloads and converts them to `media` for compatibility with stale mobile clients.
 
 ### Get Conversation Trajectory
 

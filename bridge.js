@@ -515,6 +515,52 @@ async function readJsonBody(req) {
   return body && typeof body === 'object' ? body : {};
 }
 
+function stripDataUrlPrefix(value) {
+  if (typeof value !== 'string') return value;
+  const marker = ';base64,';
+  const markerIndex = value.indexOf(marker);
+  return markerIndex === -1 ? value : value.substring(markerIndex + marker.length);
+}
+
+function normalizeInlineDataValue(value) {
+  if (!value) return '';
+  if (typeof value === 'string') return stripDataUrlPrefix(value);
+  if (Buffer.isBuffer(value)) return value.toString('base64');
+  if (Array.isArray(value)) return Buffer.from(value).toString('base64');
+  if (value.type === 'Buffer' && Array.isArray(value.data)) {
+    return Buffer.from(value.data).toString('base64');
+  }
+  if (typeof value === 'object') {
+    const numericKeys = Object.keys(value).filter(key => /^\d+$/.test(key)).sort((a, b) => Number(a) - Number(b));
+    if (numericKeys.length > 0) {
+      return Buffer.from(numericKeys.map(key => value[key])).toString('base64');
+    }
+  }
+  return '';
+}
+
+function buildMediaAttachmentFromLegacyImage(image) {
+  const mimeType = image?.mimeType || image?.mime_type || 'image/jpeg';
+  const inlineData = normalizeInlineDataValue(image?.base64Data || image?.base64_data || image?.data || '');
+  return {
+    mimeType,
+    inlineData
+  };
+}
+
+function normalizeSendUserCascadeMessageBody(body) {
+  if (!body || typeof body !== 'object') return body;
+  if (Array.isArray(body.images) && body.images.length > 0) {
+    const media = Array.isArray(body.media) ? body.media : [];
+    body.media = [
+      ...media,
+      ...body.images.map(buildMediaAttachmentFromLegacyImage).filter(item => item.inlineData)
+    ];
+    delete body.images;
+  }
+  return body;
+}
+
 app.get('/api/cli/status', (req, res) => {
   res.json(getCliStatus());
 });
@@ -671,7 +717,9 @@ app.post('/exa.language_server_pb.LanguageServerService/:method', async (req, re
     if (req.params.method === 'SendUserCascadeMessage') {
       const parsedBody = await readBody(req);
       if (parsedBody && parsedBody.cascadeId) {
-        console.log(`[Proxy] SendUserCascadeMessage: body size = ${JSON.stringify(parsedBody).length} bytes, has images = ${!!(parsedBody.images && parsedBody.images.length)}, images count = ${parsedBody.images ? parsedBody.images.length : 0}`);
+        normalizeSendUserCascadeMessageBody(parsedBody);
+        const mediaCount = Array.isArray(parsedBody.media) ? parsedBody.media.length : 0;
+        console.log(`[Proxy] SendUserCascadeMessage: body size = ${JSON.stringify(parsedBody).length} bytes, has media = ${mediaCount > 0}, media count = ${mediaCount}`);
         const chosenModelName = parsedBody.selectedModel;
         delete parsedBody.selectedModel; // remove custom field before sending to Go backend
         
@@ -3669,6 +3717,7 @@ export {
   getCliStatus,
   isAuthorizedRequest,
   limitTrajectoryStepsForClient,
+  normalizeSendUserCascadeMessageBody,
   normalizeCliWorkingDirectory,
   parseLanguageServerLogPorts,
   parseLanguageServerProcessLine,

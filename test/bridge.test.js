@@ -4,6 +4,7 @@ import {
   buildAgyPromptArgs,
   isAuthorizedRequest,
   limitTrajectoryStepsForClient,
+  normalizeSendUserCascadeMessageBody,
   parseLanguageServerLogPorts,
   parseLanguageServerProcessLine,
   pickTailscaleIp
@@ -69,4 +70,24 @@ test('preserves backend step indexes when trajectory is truncated', () => {
   assert.equal(parsed.totalStepsCount, 5);
   assert.equal(parsed.truncatedFromStepIndex, 3);
   assert.deepEqual(parsed.trajectory.steps.map(step => step.bridgeOriginalStepIndex), [3, 4]);
+});
+
+test('normalizes legacy image payloads to Antigravity media attachments', () => {
+  const body = normalizeSendUserCascadeMessageBody({
+    cascadeId: 'cascade-1',
+    items: [{ text: 'describe this' }],
+    images: [
+      {
+        base64_data: 'data:image/png;base64,aGVsbG8=',
+        mime_type: 'image/png'
+      }
+    ]
+  });
+
+  assert.equal('images' in body, false);
+  assert.equal(body.media.length, 1);
+  assert.deepEqual(body.media[0], {
+    mimeType: 'image/png',
+    inlineData: 'aGVsbG8='
+  });
 });

@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'antigravity-bridge-v2';
+const CACHE_VERSION = 'antigravity-bridge-v5';
 const APP_SHELL_KEY = '/__app_shell__';
 const STATIC_ASSETS = [
   '/app.js',
@@ -51,7 +51,7 @@ self.addEventListener('fetch', event => {
 
   event.respondWith(
     caches.match(event.request).then(cached => {
-      const network = fetch(event.request)
+      return fetch(event.request)
         .then(response => {
           if (response.ok) {
             const copy = response.clone();
@@ -60,7 +60,6 @@ self.addEventListener('fetch', event => {
           return response;
         })
         .catch(() => cached);
-      return cached || network;
     })
   );
 });

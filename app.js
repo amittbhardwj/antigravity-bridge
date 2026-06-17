@@ -60,6 +60,7 @@ let lastConnectionCheckTime = 0;
 let lastModelLoadTime = 0;
 let attachedImage = null;
 let optimisticImageAttachment = null;
+let sentImageAttachments = {};
 let activeViewMode = 'desktop';
 let cliRunning = false;
 let cliAbortController = null;
@@ -451,6 +452,102 @@ function removeAttachedImage() {
     container.innerHTML = '';
     container.style.display = 'none';
   }
+}
+
+function stripDataUrlPrefix(value) {
+  if (typeof value !== 'string') return value;
+  const marker = ';base64,';
+  const markerIndex = value.indexOf(marker);
+  return markerIndex === -1 ? value : value.substring(markerIndex + marker.length);
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.slice(i, i + chunkSize);
+    binary += String.fromCharCode.apply(null, chunk);
+  }
+  return btoa(binary);
+}
+
+function normalizeInlineDataValue(value) {
+  if (!value) return '';
+  if (typeof value === 'string') return stripDataUrlPrefix(value);
+  if (value instanceof Uint8Array) return bytesToBase64(value);
+  if (Array.isArray(value)) return bytesToBase64(new Uint8Array(value));
+  if (value.type === 'Buffer' && Array.isArray(value.data)) {
+    return bytesToBase64(new Uint8Array(value.data));
+  }
+  if (typeof value === 'object') {
+    const numericKeys = Object.keys(value).filter(key => /^\d+$/.test(key)).sort((a, b) => Number(a) - Number(b));
+    if (numericKeys.length > 0) {
+      return bytesToBase64(new Uint8Array(numericKeys.map(key => value[key])));
+    }
+  }
+  return '';
+}
+
+function buildMediaAttachment(image) {
+  const mimeType = image.mimeType || image.mime_type || 'image/jpeg';
+  const inlineData = normalizeInlineDataValue(image.base64Data || image.base64_data || image.data || '');
+  return {
+    mimeType,
+    inlineData
+  };
+}
+
+function getUserInputImageAttachments(userInput) {
+  const media = Array.isArray(userInput?.media) ? userInput.media : [];
+  const legacyImages = Array.isArray(userInput?.images) ? userInput.images : [];
+  return [
+    ...media.filter(item => (item?.mimeType || item?.mime_type || '').startsWith('image/')),
+    ...legacyImages
+  ];
+}
+
+function hasRenderableImageAttachment(attachments) {
+  return attachments.some(attachment => Boolean(getAttachmentImageSrc(attachment)));
+}
+
+function getSentImageAttachmentKey(cascadeId, text) {
+  return (cascadeId || '') + '\n' + (text || '');
+}
+
+function rememberSentImageAttachment(cascadeId, text, image) {
+  if (!cascadeId || !image) return;
+  sentImageAttachments[getSentImageAttachmentKey(cascadeId, text)] = image;
+  const keys = Object.keys(sentImageAttachments);
+  if (keys.length > 20) {
+    delete sentImageAttachments[keys[0]];
+  }
+}
+
+function getRememberedImageAttachment(text) {
+  if (!activeCascadeId) return null;
+  return sentImageAttachments[getSentImageAttachmentKey(activeCascadeId, text)] || null;
+}
+
+function resolveUserInputImages(userInput, text) {
+  const images = getUserInputImageAttachments(userInput);
+  if (images.length === 0 || hasRenderableImageAttachment(images)) {
+    return images;
+  }
+  const remembered = getRememberedImageAttachment(text || '');
+  return remembered ? [remembered] : images;
+}
+
+function getAttachmentImageSrc(attachment) {
+  if (!attachment) return '';
+  const mime = attachment.mimeType || attachment.mime_type || 'image/png';
+  const inlineData =
+    attachment.payload?.case === 'inlineData' ? attachment.payload.value :
+    attachment.inlineData || attachment.inline_data || attachment.base64Data || attachment.base64_data || attachment.data || '';
+  const base64Str = normalizeInlineDataValue(inlineData);
+  if (base64Str) {
+    return base64Str.startsWith('data:') ? base64Str : `data:${mime};base64,${base64Str}`;
+  }
+  return attachment.uri || '';
 }
 
 function handlePromptPaste(event) {
@@ -1285,13 +1382,14 @@ function renderTrajectorySteps(steps, data) {
     const type = step.type;
     const status = step.status || '';
     const isWaiting = (status === 'CORTEX_STEP_STATUS_WAITING' || status === 'waiting');
-    const stepIndex = Number.isInteger(step.bridgeOriginalStepIndex) ? step.bridgeOriginalStepIndex : index;
+    const stepIndex = getInteractionTarget(step, index).stepIndex;
 
     // 1. User Inputs
     if (type === 'CORTEX_STEP_TYPE_USER_INPUT' && step.userInput) {
       const items = step.userInput.items || [];
-      const images = step.userInput.images || [];
-      items.forEach(item => {
+      const renderItems = items.length > 0 ? items : [{ text: '' }];
+      renderItems.forEach(item => {
+        const images = resolveUserInputImages(step.userInput, item.text || '');
         if (item.text || images.length > 0) {
           appendMessageRow(fragment, 'user', 'You', item.text, null, images);
         }
@@ -1445,8 +1543,11 @@ function renderTrajectorySteps(steps, data) {
     const hasOptimistic = steps.some(step => {
       if (step.type !== 'CORTEX_STEP_TYPE_USER_INPUT' || !step.userInput) return false;
       const targetText = optimisticMessage === '[Attached Image]' ? '' : optimisticMessage;
-      const hasText = step.userInput.items?.some(item => (item.text || '') === targetText);
-      const hasImg = optimisticImageAttachment ? (step.userInput.images && step.userInput.images.length > 0) : true;
+      const userInputItems = step.userInput.items || [];
+      const hasText = targetText === ''
+        ? userInputItems.length === 0 || userInputItems.some(item => (item.text || '') === targetText)
+        : userInputItems.some(item => (item.text || '') === targetText);
+      const hasImg = optimisticImageAttachment ? hasRenderableImageAttachment(resolveUserInputImages(step.userInput, targetText)) : true;
       return hasText && hasImg;
     });
     if (hasOptimistic) {
@@ -1541,14 +1642,7 @@ function appendMessageRow(fragment, type, sender, content, thinking, images) {
       const imagesContainer = document.createElement('div');
       imagesContainer.className = 'message-images-container';
       images.forEach(img => {
-        let src = '';
-        const base64Str = img.base64Data || img.base64_data;
-        const mime = img.mimeType || img.mime_type || 'image/png';
-        if (base64Str) {
-          src = base64Str.startsWith('data:') ? base64Str : `data:${mime};base64,${base64Str}`;
-        } else if (img.uri) {
-          src = img.uri;
-        }
+        const src = getAttachmentImageSrc(img);
         
         if (src) {
           const imgEl = document.createElement('img');
@@ -1672,12 +1766,8 @@ async function sendPrompt() {
     };
 
     if (imageToSend) {
-      payload.images = [
-        {
-          base64_data: imageToSend.base64Data,
-          mime_type: imageToSend.mimeType
-        }
-      ];
+      payload.media = [buildMediaAttachment(imageToSend)];
+      rememberSentImageAttachment(activeCascadeId, prompt || '', imageToSend);
     }
 
     const selectEl = document.getElementById('model-select');
@@ -1724,12 +1814,92 @@ async function sendPrompt() {
 let pendingApprovals = new Set();
 let resolvedApprovals = {}; // stepIndex -> 'approved' | 'rejected'
 
+function getRequestedPermission(step) {
+  const requested = step.requestedInteraction;
+  if (!requested) return null;
+  if (requested.permission) return requested.permission;
+  if (requested.interaction?.case === 'permission') return requested.interaction.value;
+  return null;
+}
+
+function getInteractionTarget(step, fallbackStepIndex) {
+  const sourceInfo = step?.metadata?.sourceTrajectoryStepInfo || {};
+  return {
+    cascadeId: sourceInfo.cascadeId || activeCascadeId,
+    trajectoryId: sourceInfo.trajectoryId || activeCascadeId,
+    stepIndex: Number.isInteger(sourceInfo.stepIndex)
+      ? sourceInfo.stepIndex
+      : (Number.isInteger(step?.bridgeOriginalStepIndex) ? step.bridgeOriginalStepIndex : fallbackStepIndex)
+  };
+}
+
+function buildRunCommandApproval(commandLine, approved) {
+  return {
+    confirm: approved,
+    proposedCommandLine: commandLine,
+    submittedCommandLine: commandLine
+  };
+}
+
 /**
  * Determines the interaction configuration based on the step's type and content.
  * Maps step fields to the correct protobuf interaction payload.
  */
 function getInteractionConfig(step) {
   const type = step.type || '';
+  const requestedPermission = getRequestedPermission(step);
+
+  // Run-command approvals are command interactions even when the backend also
+  // exposes them as a permission request.
+  if (type === 'CORTEX_STEP_TYPE_RUN_COMMAND' && step.runCommand) {
+    const cmdLine = step.runCommand.proposedCommandLine || step.runCommand.commandLine || '';
+    return {
+      title: 'Run Command',
+      icon: 'terminal',
+      description: cmdLine + (step.runCommand.cwd ? '\nWorkdir: ' + step.runCommand.cwd : ''),
+      interactionCase: 'runCommand',
+      approveValue: buildRunCommandApproval(cmdLine, true),
+      rejectValue: buildRunCommandApproval(cmdLine, false)
+    };
+  }
+
+  if (requestedPermission) {
+    const resource = requestedPermission.resource || {};
+    const action = resource.action || '';
+    const target = resource.target || '';
+    const toolSummary = step.metadata?.toolSummary || step.metadata?.toolAction || '';
+    let title = 'Permission Request';
+    let icon = 'shield';
+    let description = toolSummary || 'The agent is requesting permission.';
+
+    if (action === 'mcp') {
+      title = 'MCP Tool Call';
+      icon = 'extension';
+      description = target ? 'Tool: ' + target : description;
+    } else if (action || target) {
+      description = 'Action: ' + (action || 'unknown') + (target ? '\nTarget: ' + target : '');
+    }
+
+    if (action === 'command') {
+      return {
+        title: 'Run Command',
+        icon: 'terminal',
+        description: target || description,
+        interactionCase: 'runCommand',
+        approveValue: buildRunCommandApproval(target, true),
+        rejectValue: buildRunCommandApproval(target, false)
+      };
+    }
+
+    return {
+      title: title,
+      icon: icon,
+      description: description,
+      interactionCase: 'permission',
+      approveValue: { allow: true, scope: 1 },
+      rejectValue: { allow: false }
+    };
+  }
   
   // Permission requests (file read/write, command execution, MCP)
   if (step.plannerResponse && step.plannerResponse.toolCalls && step.plannerResponse.toolCalls.length > 0) {
@@ -1774,8 +1944,8 @@ function getInteractionConfig(step) {
           icon: icon,
           description: description,
           interactionCase: 'runCommand',
-          approveValue: { confirm: true, commandLines: [cmd] },
-          rejectValue: { confirm: false, commandLines: [cmd] }
+          approveValue: buildRunCommandApproval(cmd, true),
+          rejectValue: buildRunCommandApproval(cmd, false)
         };
       }
       
@@ -1790,7 +1960,7 @@ function getInteractionConfig(step) {
           title: title,
           icon: icon,
           description: description,
-          interactionCase: 'mcp',
+          interactionCase: 'permission',
           approveValue: { allow: true, scope: 1 },
           rejectValue: { allow: false }
         };
@@ -1816,19 +1986,6 @@ function getInteractionConfig(step) {
     } catch (e) {
       console.warn('[Approval] Failed to parse tool call args:', e);
     }
-  }
-  
-  // Run command step waiting for approval
-  if (type === 'CORTEX_STEP_TYPE_RUN_COMMAND' && step.runCommand) {
-    const cmdLine = step.runCommand.commandLine || '';
-    return {
-      title: 'Run Command',
-      icon: 'terminal',
-      description: cmdLine + (step.runCommand.cwd ? '\nWorkdir: ' + step.runCommand.cwd : ''),
-      interactionCase: 'runCommand',
-      approveValue: { confirm: true, commandLines: [cmdLine] },
-      rejectValue: { confirm: false, commandLines: [cmdLine] }
-    };
   }
   
   // Ask question step waiting for user response
@@ -1877,7 +2034,8 @@ function getInteractionConfig(step) {
  * Submits an approval or rejection interaction to the Antigravity backend.
  */
 async function submitUserInteraction(stepIndex, approved, step) {
-  const approvalKey = activeCascadeId + '-' + stepIndex;
+  const target = getInteractionTarget(step, stepIndex);
+  const approvalKey = target.cascadeId + '-' + target.trajectoryId + '-' + target.stepIndex;
   if (pendingApprovals.has(approvalKey)) return; // prevent double-click
   pendingApprovals.add(approvalKey);
   
@@ -1885,10 +2043,10 @@ async function submitUserInteraction(stepIndex, approved, step) {
   const interactionValue = approved ? config.approveValue : config.rejectValue;
   
   const payload = {
-    cascadeId: activeCascadeId,
+    cascadeId: target.cascadeId,
     interaction: {
-      trajectoryId: activeCascadeId,
-      stepIndex: stepIndex,
+      trajectoryId: target.trajectoryId,
+      stepIndex: target.stepIndex,
       interaction: {
         case: config.interactionCase,
         value: interactionValue
